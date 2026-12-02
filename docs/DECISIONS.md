@@ -33,4 +33,13 @@ maxihafer/content-prep (packager, application_info.go):
   mtime; pass 2 re-hashes and aborts if the bytes differ. Cost: 2x CPU, no extra memory.
 - Verified 2026-12-02: tests/Decode-IntuneWin.ps1 on Windows Server 2025 (Windows PowerShell 5.1,
   .NET Framework crypto) decrypted a TS generated package: HMAC OK, digest OK, size OK, 6 of 6
-  files byte identical. Not yet compared with a real IntuneWinAppUtil output (open).
+  files byte identical.
+- Compared 2026-12-02 with Microsoft IntuneWinAppUtil.exe 6.2509.50.0 (Authenticode valid, Microsoft
+  Corporation) on the same source folder: same outer entries and order, same sizes (inner 80104,
+  encrypted 80160, Detection.xml 845), same Detection.xml elements, order and xmlns:xsd/xsi. Microsoft's
+  package decodes with tests/Decode-IntuneWin.ps1 (HMAC OK, digest OK, 6 files).
+  Differences: ToolVersion (now 1.8.7.0, changed to match) and outer zip local headers: Microsoft writes
+  version 10, flags 0x0 with sizes and CRC in the local header; we stream with data descriptors
+  (version 20, flags 0x8). .NET ZipArchive reads both. Open issue #1: write sizes and CRC in the local
+  headers (sizes are known after pass 1; CRC via crc32_combine of the MAC and the IV+ciphertext CRC) so
+  readers that only parse local headers, possibly the Intune portal upload, see the same layout.

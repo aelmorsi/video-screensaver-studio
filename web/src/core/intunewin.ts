@@ -19,7 +19,7 @@ import {
   bytesSource, toBase64, checkCancel,
 } from './stream';
 
-export const TOOL_VERSION = '1.8.6.0';
+export const TOOL_VERSION = '1.8.7.0'; // what IntuneWinAppUtil 6.2509.50.0 writes (checked 2026-12-02)
 export const SETUP_FILE = 'Install.ps1';
 export const INNER_NAME = 'IntunePackage.intunewin';
 
