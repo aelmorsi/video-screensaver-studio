@@ -55,5 +55,7 @@ Full requirements: docs/SPEC.md. Read it before any work. Phased plan: PROMPTS.m
 ## Commands (keep this section updated as the project evolves)
 - Player: `cmake -S player -B build/player -A x64 && cmake --build build/player --config Release`
 - Web dev: `cd web && npm ci && npm run dev`
-- Web tests: `cd web && npm test`
+- Web tests: `cd web && npm test` (type check: `npx tsc -p tsconfig.app.json --noEmit` and `-p tsconfig.test.json`)
+- Cross test samples: `cd web && npx tsx ../tests/make-sample.mts [stub.scr|-] [--small]` -> tests/out/
+- Decode on Windows: `tests\Decode-IntuneWin.ps1 -Path tests\out\sample.intunewin -OutDir tests\out\dec`
 - Desktop: `cd desktop && npm run tauri build`

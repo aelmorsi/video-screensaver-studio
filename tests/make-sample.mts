@@ -1,0 +1,58 @@
+// Writes test outputs from the TS writers for the cross tests:
+//   tests/out/sample.intunewin, tests/out/sample-folder.zip, tests/out/Sample.scr (embedded),
+//   tests/out/sample-sidecar.zip, tests/out/expected.json (sha256 of every source file)
+// Usage: npx tsx ../tests/make-sample.mts [stubPath|-] [--small]   (run from /web)
+import { mkdirSync, readFileSync, createWriteStream, writeFileSync, existsSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { defaultConfig } from '../web/src/core/config';
+import { bytesSource, type ByteSink } from '../web/src/core/stream';
+import { writeIntuneWin, writePackageFolderZip, sourceFolder } from '../web/src/core/intunewin';
+import { writeEmbeddedScr, writeSidecarZip } from '../web/src/core/payload';
+
+const out = new URL('./out/', import.meta.url);
+mkdirSync(out, { recursive: true });
+
+function fileSink(name: string): ByteSink & { close(): Promise<void> } {
+  const ws = createWriteStream(new URL(name, out));
+  return {
+    write: c => new Promise((res, rej) => ws.write(c, e => (e ? rej(e) : res()))),
+    close: () => new Promise(res => ws.end(res)),
+  };
+}
+
+const stubPath = process.argv[2];
+const small = process.argv.includes('--small');
+const stub = stubPath && existsSync(stubPath) ? new Uint8Array(readFileSync(stubPath)) : (() => {
+  const b = new Uint8Array(randomBytes(small ? 16 * 1024 : 64 * 1024)); b[0] = 0x4d; b[1] = 0x5a; return b;
+})();
+
+const cfg = { ...defaultConfig(), name: 'Sample', vendor: 'Contoso', version: '1.0.0' };
+cfg.items = [
+  { type: 'image', file: 'media/a.jpg', durationSec: 5, fit: 'cover', zoom: 1, offsetX: 0, offsetY: 0, kenBurns: false },
+  { type: 'video', file: 'media/b.mp4', fit: 'cover', zoom: 1, offsetX: 0, offsetY: 0, repeat: 1, muted: true },
+];
+const media = [
+  { path: 'media/a.jpg', src: bytesSource(new Uint8Array(randomBytes(small ? 20_000 : 200_000))) },
+  { path: 'media/b.mp4', src: bytesSource(new Uint8Array(randomBytes(small ? 40_000 : 3_000_000))) },
+];
+const input = { config: cfg, stub: bytesSource(stub), media };
+const opts = { setUserValues: false, timeoutSec: 600, passwordOnResume: true };
+
+const expected: Record<string, string> = {};
+for (const f of sourceFolder(input, opts)) {
+  const b = new Uint8Array(await f.src.slice(0, f.src.size).arrayBuffer());
+  expected[f.path] = createHash('sha256').update(b).digest('hex');
+}
+writeFileSync(new URL('expected.json', out), JSON.stringify(expected, null, 2));
+
+for (const [name, fn] of [
+  ['sample.intunewin', (s: ByteSink) => writeIntuneWin(input, opts, s)],
+  ['sample-folder.zip', (s: ByteSink) => writePackageFolderZip(input, opts, s)],
+  ['Sample.scr', (s: ByteSink) => writeEmbeddedScr(input, s)],
+  ['sample-sidecar.zip', (s: ByteSink) => writeSidecarZip(input, s)],
+] as const) {
+  const s = fileSink(name);
+  await fn(s);
+  await s.close();
+  console.log('wrote', name);
+}

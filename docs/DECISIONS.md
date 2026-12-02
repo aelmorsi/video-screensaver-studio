@@ -15,3 +15,22 @@ requires signing on the user's machine. The default standalone output is therefo
 the untouched (CI signed) stub as <Name>.scr and a <Name>.content folder next to it, which the
 player finds through search order rule 1 (SPEC 3.5). The appended payload format is still
 implemented and offered as an advanced single-file option, labelled unsigned.
+
+## D4 .intunewin layout (2026-12-02)
+Checked against SvRooij.ContentPrep (Encryptor.cs, Packager.cs, ApplicationInfo.cs) and
+maxihafer/content-prep (packager, application_info.go):
+- Encrypted file: [HMAC-SHA256 32][IV 16][AES-256-CBC PKCS7 ciphertext]; HMAC key = MacKey, HMAC
+  input = IV + ciphertext (ContentPrep seeks to offset 32 and hashes to EOF). Mac = that HMAC.
+- FileDigest = SHA-256 of the unencrypted inner zip, UnencryptedContentSize = its length.
+- Outer zip: IntuneWinPackage/Contents/IntunePackage.intunewin and IntuneWinPackage/Metadata/Detection.xml.
+- Detection.xml element order: Name, UnencryptedContentSize, FileName, SetupFile, EncryptionInfo
+  (EncryptionKey, MacKey, InitializationVector, Mac, ProfileIdentifier, FileDigest, FileDigestAlgorithm).
+  The two references differ on root namespaces: ContentPrep clears them, content-prep writes
+  xmlns:xsd/xmlns:xsi like XmlSerializer does. We write them (XmlSerializer default). ToolVersion 1.8.6.0.
+- Difference from SPEC: none in the crypto layout.
+- Streaming: the HMAC is needed at offset 0 but only known at the end, and the output is forward
+  only (Blob or File System Access stream). We build the inner zip twice from the same inputs and
+  mtime; pass 2 re-hashes and aborts if the bytes differ. Cost: 2x CPU, no extra memory.
+- Verified 2026-12-02: tests/Decode-IntuneWin.ps1 on Windows Server 2025 (Windows PowerShell 5.1,
+  .NET Framework crypto) decrypted a TS generated package: HMAC OK, digest OK, size OK, 6 of 6
+  files byte identical. Not yet compared with a real IntuneWinAppUtil output (open).
