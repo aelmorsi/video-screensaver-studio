@@ -1,0 +1,23 @@
+# node
+node_modules/
+dist/
+*.log
+.vite/
+# rust / tauri
+target/
+desktop/src-tauri/gen/
+# cmake / msvc
+build/
+out/
+.vs/
+*.user
+*.obj
+*.pdb
+*.ilk
+# test output
+tests/out/
+tests/fixtures/generated/
+# never commit signing material
+*.pfx
+*.p12
+*.pem
