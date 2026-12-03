@@ -82,17 +82,20 @@ optional supersedence (replace) and Required assignment. No app registration and
 ## D9 Signed player keeps its signature in the single-file .scr (2026-12-03)
 Problem: an unsigned, never-seen .scr is quarantined by reputation engines (owner hit McAfee
 `ti!<hash>` on a second PC). Code signing (SignPath Foundation) fixes the publisher side, but
-appending the payload after a signed PE would break the signature.
-Method (the Omaha / Chrome "tagged installer" technique): when the stub has a certificate table at
-EOF, writeEmbeddedScr writes the STORE zip, 0-7 zero bytes of 8-byte alignment and the 32-byte
-trailer inside the WIN_CERTIFICATE after the PKCS#7 blob, and grows the two size fields
-(security directory Size, WIN_CERTIFICATE.dwLength). The Authenticode digest excludes the checksum,
-the security directory entry and the certificate table, so the signed bytes are untouched. The PE
-checksum is recomputed (it is outside the digest too) so the header stays consistent.
-The player needs no change: the trailer is at EOF.
-Verified: vitest (all hashed bytes identical), osslsigncode 2.8 verify ok with identical digest and
-valid checksum, player_tests parse the payload; CI signs the stub with a throwaway cert trusted on
-the runner and requires Get-AuthenticodeSignature = Valid plus a passing /selftest.
-Limit: machines that opt in to EnableCertPaddingCheck (MS13-098 hardening, off by default) reject
-extra data in the certificate table. For those, the sidecar layout (untouched stub + .content
-folder) remains supported by the player.
+appending the payload after a signed PE breaks the signature.
+First attempt, rejected: payload as padding after the PKCS#7 inside WIN_CERTIFICATE (the old
+Omaha tagging method). CI showed Windows build 26100 (Win 11 24H2 / Server 2025) reports
+"malformed, see MS13-098" by default, with no EnableCertPaddingCheck value set.
+Method: the certificate table is rebuilt with one extra X.509 v3 certificate appended to
+SignedData.certificates (what Google's certificate_tag does now). It carries a private extension,
+OID 2.25.16846558868267681965815987686476346049, whose OCTET STRING is [32-byte trailer][STORE zip].
+The certificates SET is outside the signed attributes and certificates outside the signer chain are
+not validated, so the Authenticode digest and signature are unchanged. DER is exact (minimal
+lengths, at most 7 zero bytes of alignment), WIN_CERTIFICATE.dwLength, the security directory Size
+and the PE checksum are updated (none are in the digest). The player finds the trailer in the
+first 256 KiB of the table (the trailer's offset must point right after itself).
+Verified: vitest on a structurally valid PKCS#7 (digest-covered bytes identical, exact DER),
+osslsigncode 2.8 verify ok with identical digest, OpenSSL lists the carrier as a valid v3
+certificate, player_tests read the payload. CI signs the stub with a throwaway certificate trusted
+on the runner and requires Get-AuthenticodeSignature = Valid for a small and a 300 MB sample, and a
+passing /selftest on the signed sample.

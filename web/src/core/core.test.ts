@@ -200,23 +200,37 @@ describe('publish script', async () => {
   });
 });
 
-/** Minimal PE32+ whose security directory points at one WIN_CERTIFICATE at EOF. */
-function fakeSignedPe(certLen = 1200) {
-  const head = 0x400, pe = 0x80;
-  const f = new Uint8Array(head + certLen);
+/** DER helpers for a minimal, structurally valid PKCS#7 SignedData. */
+const tlv = (tag: number, ...c: Uint8Array[]) => {
+  const body = Buffer.concat(c);
+  const n = body.length;
+  const len = n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : n < 0x10000 ? [0x82, n >> 8, n & 0xff] : [0x83, n >> 16, (n >> 8) & 0xff, n & 0xff];
+  return new Uint8Array(Buffer.concat([Buffer.from([tag, ...len]), body]));
+};
+const raw = (h: string) => new Uint8Array(Buffer.from(h, 'hex'));
+
+/** PE32+ whose security directory points at one WIN_CERTIFICATE (PKCS#7 SignedData) at EOF. */
+function fakeSignedPe() {
+  const headLen = 0x400, pe = 0x80;
+  const signerCert = tlv(0x30, randomBytes(700)), signerInfos = tlv(0x31, tlv(0x30, randomBytes(300)));
+  const sd = tlv(0x30, raw('020101'), tlv(0x31), tlv(0x30, raw('06092a864886f70d010701')), tlv(0xa0, signerCert), signerInfos);
+  const p7 = tlv(0x30, raw('06092a864886f70d010702'), tlv(0xa0, sd));
+  const certLen = 8 + p7.length + ((8 - ((8 + p7.length) % 8)) % 8);
+  const f = new Uint8Array(headLen + certLen);
   const dv = new DataView(f.buffer);
+  f.set(randomBytes(headLen - 0x200), 0x200); // "code" covered by the digest
   f[0] = 0x4d; f[1] = 0x5a; dv.setUint32(0x3c, pe, true);
   dv.setUint32(pe, 0x00004550, true); dv.setUint16(pe + 24, 0x20b, true);
   const dir = pe + 24 + 112 + 32;
-  dv.setUint32(dir, head, true); dv.setUint32(dir + 4, certLen, true);
-  dv.setUint32(head, certLen, true); dv.setUint16(head + 4, 0x0200, true); dv.setUint16(head + 6, 0x0002, true);
-  f.set(randomBytes(certLen - 8), head + 8);
-  return { f, dir, head, certLen };
+  dv.setUint32(dir, headLen, true); dv.setUint32(dir + 4, certLen, true);
+  dv.setUint32(headLen, certLen, true); dv.setUint16(headLen + 4, 0x0200, true); dv.setUint16(headLen + 6, 0x0002, true);
+  f.set(p7, headLen + 8);
+  return { f, dir, head: headLen, certLen, signerCert, signerInfos };
 }
 
 describe('signed stub keeps its Authenticode signature (D9)', () => {
-  it('puts the payload inside the certificate table and grows both size fields', async () => {
-    const { f: stub, dir, head, certLen } = fakeSignedPe();
+  it('carries the payload in an extra certificate inside the PKCS#7', async () => {
+    const { f: stub, dir, head, certLen, signerCert, signerInfos } = fakeSignedPe();
     expect(findSignature(stub)).toMatchObject({ dirOffset: dir, certOffset: head, certSize: certLen });
     const p = { ...sampleInput(), stub: bytesSource(stub) };
     const sink = new MemorySink();
@@ -224,23 +238,37 @@ describe('signed stub keeps its Authenticode signature (D9)', () => {
     const out = sink.bytes();
     expect(out.length).toBe(size);
     const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
-    const newCert = dv.getUint32(dir + 4, true);
-    expect(head + newCert).toBe(out.length);            // table still ends at EOF
-    expect(dv.getUint32(head, true)).toBe(newCert);     // dwLength matches the directory
-    expect(newCert % 8).toBe(0);                        // 8 byte aligned
-    // Everything the Authenticode hash covers is unchanged: all bytes before the cert table
-    // except the 4 byte size field of the security directory (checksum untouched too).
+    const table = dv.getUint32(dir + 4, true);
+    expect(head + table).toBe(out.length);          // table ends at EOF
+    expect(dv.getUint32(head, true)).toBe(table);   // dwLength matches the directory
+    expect(table % 8).toBe(0);
+    // Every byte the Authenticode digest covers is unchanged (all bytes before the table except
+    // the checksum and the security directory size).
     const a = Buffer.from(stub.subarray(0, head)), b = Buffer.from(out.subarray(0, head));
-    a.writeUInt32LE(0, dir + 4); b.writeUInt32LE(0, dir + 4);
-    a.writeUInt32LE(0, 0x80 + 24 + 64); b.writeUInt32LE(0, 0x80 + 24 + 64); // checksum, also outside the hash
+    for (const x of [a, b]) { x.writeUInt32LE(0, dir + 4); x.writeUInt32LE(0, 0x80 + 24 + 64); }
     expect(a.equals(b)).toBe(true);
-    // The original PKCS#7 bytes follow the (updated) WIN_CERTIFICATE header unchanged.
-    expect(Buffer.from(out.subarray(head + 4, head + certLen)).equals(Buffer.from(stub.subarray(head + 4)))).toBe(true);
-    // The trailer is at EOF and the payload unzips.
-    const t = parseTrailer(out.subarray(out.length - TRAILER_SIZE))!;
-    expect(t.offset).toBe(head + certLen);
+    // The PKCS#7 is exact DER (no data after it beyond <8 zero bytes): outer length + pad = table.
+    const p7 = out.subarray(head + 8);
+    expect(p7[0]).toBe(0x30); expect(p7[1]).toBe(0x84 - 1); // 3 byte long form for this size
+    const derLen = 2 + 3 + ((p7[2] << 16) | (p7[3] << 8) | p7[4]);
+    expect(8 + derLen <= table && table - (8 + derLen) < 8).toBe(true);
+    expect(p7.subarray(derLen).every((x) => x === 0)).toBe(true);
+    // The signer certificate and signer infos are carried over byte for byte.
+    expect(Buffer.from(p7).includes(Buffer.from(signerCert))).toBe(true);
+    expect(Buffer.from(p7).includes(Buffer.from(signerInfos))).toBe(true);
+    // Trailer inside the table points at the zip right after it, and the zip unzips.
+    const at = Buffer.from(out).indexOf('VSSPAYLD', head, 'latin1');
+    const t = parseTrailer(out.subarray(at, at + TRAILER_SIZE))!;
+    expect(t.offset).toBe(at + TRAILER_SIZE);
     const files = unzipSync(out.subarray(t.offset, t.offset + t.length));
     expect(Object.keys(files).sort()).toEqual(['config.json', 'media/001.jpg', 'media/intro.mp4']);
+  });
+  it('derLength uses the minimal DER form', async () => {
+    const { derLength } = await import('./authenticode');
+    expect(derLength(0x7f)).toEqual([0x7f]);
+    expect(derLength(0x80)).toEqual([0x81, 0x80]);
+    expect(derLength(0x10000)).toEqual([0x83, 1, 0, 0]);
+    expect(derLength(300_000_000)).toEqual([0x84, 0x11, 0xe1, 0xa3, 0x00]);
   });
   it('unsigned stubs are left as before', () => {
     expect(findSignature(sampleInputStub())).toBeNull();

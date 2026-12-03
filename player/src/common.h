@@ -291,6 +291,20 @@ inline uint64_t findTrailer(FileReader& f) {
     if (!f.read(ddBase + 4 * 8, sec, 8)) return 0;
     const uint32_t certOff = rd32(sec), certSize = rd32(sec + 4);
     if (!certOff || !certSize || certOff < kTrailer || certOff > n) return 0;
+    // Signed player (DECISIONS D9): [trailer][zip] sit inside an extra certificate in the PKCS#7,
+    // after the original certificates, so the trailer is in the first part of the table. A match
+    // must point at the bytes right after itself and stay inside the table.
+    {
+        const uint64_t end = std::min<uint64_t>((uint64_t)certOff + certSize, n);
+        const size_t scan = (size_t)std::min<uint64_t>(end - certOff, 256 * 1024);
+        std::vector<uint8_t> buf(scan);
+        if (scan >= kTrailer && f.read(certOff, buf.data(), scan))
+            for (size_t i = 0; i + kTrailer <= scan; ++i)
+                if (buf[i] == kMagic[0] && memcmp(&buf[i], kMagic, 8) == 0) {
+                    const uint64_t at = certOff + i, off = rd64(&buf[i] + 16), len = rd64(&buf[i] + 24);
+                    if (off == at + kTrailer && len <= end - off) return at;
+                }
+    }
     for (uint32_t pad = 0; pad < 8 && certOff >= kTrailer + pad; ++pad) {
         const uint64_t at = certOff - pad - kTrailer;
         if (f.read(at, t, kTrailer) && memcmp(t, kMagic, 8) == 0) return at;
@@ -305,7 +319,8 @@ inline bool readPayload(FileReader& f, Payload& p, std::string& err) {
     if (!f.read(at, p.trailer.data(), kTrailer)) { err = "trailer unreadable"; return false; }
     if (rd32(p.trailer.data() + 8) != 1) { err = "payload version not supported"; return false; }
     p.offset = rd64(p.trailer.data() + 16); p.length = rd64(p.trailer.data() + 24);
-    if (p.length < 22 || p.offset + p.length > at || p.offset + p.length < p.offset) { err = "payload bounds invalid"; return false; }
+    const bool after = p.offset == at + kTrailer; // D9 layout: zip follows the trailer
+    if (p.length < 22 || p.offset + p.length < p.offset || p.offset + p.length > (after ? f.size() : at)) { err = "payload bounds invalid"; return false; }
     // End of central directory: search the last 64 KiB + 22 bytes of the ZIP.
     const uint64_t tail = std::min<uint64_t>(p.length, 65535 + 22);
     std::vector<uint8_t> buf((size_t)tail);

@@ -4,6 +4,7 @@
 //  - writeEmbeddedScr (advanced, SPEC 3.6): stub + STORE zip + 32 byte trailer in one .scr file.
 //    Appending breaks any existing Authenticode signature on the stub.
 import type { ScreensaverConfig } from './config';
+import { carrierLayout } from './authenticode';
 import { validateConfig } from './config';
 import {
   type ByteSink, type Source, type RunOptions, CountingSink, ZipStreamWriter, checkCancel,
@@ -114,51 +115,59 @@ async function writePayloadZip(p: PackageInput, sink: ByteSink, opt: RunOptions,
 
 /**
  * stub bytes, then a STORE zip with config.json + media/*, then the trailer. Returns the file size.
- * Signed stub (DECISIONS D9): the zip, alignment padding and trailer are placed inside the
- * WIN_CERTIFICATE after the PKCS#7 blob, and the certificate table size in the security directory
- * and in WIN_CERTIFICATE.dwLength grow to cover them. Neither field is part of the Authenticode
- * hash, so the signature stays valid (unless the machine enforces EnableCertPaddingCheck).
+ * Signed stub (DECISIONS D9): the certificate table is rebuilt so an extra, unsigned certificate in
+ * the PKCS#7 carries [trailer][zip]; the security directory Size and the PE checksum are updated.
+ * None of these bytes are covered by the Authenticode digest, so the signature stays valid.
  */
 export async function writeEmbeddedScr(p: PackageInput, sink: ByteSink, opt: RunOptions = {}): Promise<number> {
   assertPackageInput(p);
   const total = totalBytes(p);
   let done = 0;
   const tick = (n: number) => { done += n; opt.onProgress?.(done, total); };
-  const stub = new Uint8Array(await p.stub.slice(0, p.stub.size).arrayBuffer());
-  const sig = findSignature(stub);
-  let pad = 0;
-  if (sig) {
-    // ZIP STORE length does not depend on the bytes, so a dry run over zero-filled sources of the
-    // same sizes gives the exact length before anything is written.
-    const counter = new CountingSink({ write: async () => {} });
-    await writePayloadZip(p, counter, opt, undefined, true);
-    pad = (8 - ((counter.count + TRAILER_SIZE) % 8)) % 8;
-    const grow = counter.count + pad + TRAILER_SIZE;
-    const dv = new DataView(stub.buffer, stub.byteOffset, stub.byteLength);
-    dv.setUint32(sig.dirOffset + 4, sig.certSize + grow, true);
-    dv.setUint32(sig.certOffset, sig.certSize + grow, true);
-  }
-  // Pass 1 (signed stub only): compute the PE checksum of the final file. The field is outside
-  // the Authenticode hash, and a stale one is a heuristic flag for some antivirus engines.
-  if (sig) {
-    const ck = new PeChecksumSink(sig.checksumOffset);
-    await emit(ck, false);
-    new DataView(stub.buffer, stub.byteOffset, stub.byteLength).setUint32(sig.checksumOffset, ck.value(), true);
-  }
-  return emit(sink, true);
+  const stubAll = new Uint8Array(await p.stub.slice(0, p.stub.size).arrayBuffer());
+  const sig = findSignature(stubAll);
 
-  async function emit(target: ByteSink, progress: boolean) {
-    const out = new CountingSink(target);
+  if (!sig) {
+    const out = new CountingSink(sink);
     checkCancel(opt.signal);
-    await out.write(stub);
-    if (progress) tick(stub.length);
+    await out.write(stubAll);
+    tick(stubAll.length);
     const payloadOffset = out.count;
-    await writePayloadZip(p, out, opt, progress ? tick : undefined);
-    const payloadLength = out.count - payloadOffset;
-    if (pad) await out.write(new Uint8Array(pad));
-    await out.write(buildTrailer(payloadOffset, payloadLength));
+    await writePayloadZip(p, out, opt, tick);
+    await out.write(buildTrailer(payloadOffset, out.count - payloadOffset));
     return out.count;
   }
+
+  // ZIP STORE length does not depend on the bytes: a dry run over zero-filled sources of the same
+  // sizes gives the exact length before anything is written.
+  const counter = new CountingSink({ write: async () => {} });
+  await writePayloadZip(p, counter, opt, undefined, true);
+  const zipLen = counter.count;
+  const lay = carrierLayout(stubAll.subarray(sig.certOffset), TRAILER_SIZE + zipLen);
+  const pe = stubAll.slice(0, sig.certOffset);
+  const dv = new DataView(pe.buffer);
+  dv.setUint32(sig.dirOffset + 4, lay.tableSize, true);
+  const trailerAt = sig.certOffset + lay.head.length;
+  const trailer = buildTrailer(trailerAt + TRAILER_SIZE, zipLen);
+
+  const emit = async (target: ByteSink, progress: boolean) => {
+    const out = new CountingSink(target);
+    checkCancel(opt.signal);
+    await out.write(pe);
+    await out.write(lay.head);
+    if (progress) tick(stubAll.length);
+    await out.write(trailer);
+    const zipStart = out.count;
+    await writePayloadZip(p, out, opt, progress ? tick : undefined);
+    if (out.count - zipStart !== zipLen) throw new Error('payload size changed while writing');
+    await out.write(lay.tail);
+    return out.count;
+  };
+  // Pass 1: PE checksum of the final file (outside the digest; a stale one is an AV heuristic flag).
+  const ck = new PeChecksumSink(sig.checksumOffset);
+  await emit(ck, false);
+  dv.setUint32(sig.checksumOffset, ck.value(), true);
+  return emit(sink, true);
 }
 
 /** ZIP: <Name>.scr (untouched stub) + <Name>.content/config.json + <Name>.content/media/*. */
