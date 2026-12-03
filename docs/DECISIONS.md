@@ -76,8 +76,17 @@ Microsoft.Graph.Authentication (Connect-MgGraph, delegated DeviceManagementApps.
 beta Graph: create win32LobApp with all fields, contentVersions, files, Azure block upload (6 MiB,
 SAS renewal after 7 min), commit with the Detection.xml encryption info, committedContentVersion,
 optional supersedence (replace) and Required assignment. No app registration and no secrets.
--ValidateOnly reads and checks the package without signing in. Verified on Windows PowerShell 5.1
-(parse + ValidateOnly). The Graph upload path is unverified until the lab tenant has Intune.
+-ValidateOnly reads and checks the package without signing in. -UseDeviceCode signs in without a
+local browser (Server Core, remote sessions); -AccessToken takes a Graph token for unattended
+automation; a first-run clean Windows PowerShell 5.1 is bootstrapped (NuGet provider) non
+interactively.
+Verified 2026-12-03 against the live lab tenant (1x Intune Plan 1 Device): the full REST sequence
+(win32LobApp create, contentVersions, files, azureStorageUri, 6 MiB block upload + blocklist,
+commit -> commitFileSuccess, committedContentVersion PATCH) is accepted; the app reaches
+publishingState=published. The script itself runs on PowerShell 7 (reads the package, signs in with
+a device code). On Windows PowerShell 5.1 Connect-MgGraph (Microsoft.Graph.Authentication 2.42.0)
+throws an EventSource "writing to a listener" error, a known 5.1-only SDK bug; use PowerShell 7
+(the generated script notes this). -ValidateOnly verified on both.
 
 ## D9 Signed player keeps its signature in the single-file .scr (2026-12-03)
 Problem: an unsigned, never-seen .scr is quarantined by reputation engines (owner hit McAfee
