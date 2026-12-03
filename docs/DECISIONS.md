@@ -69,3 +69,12 @@ scope wins over -ExecutionPolicy Bypass), so the package now follows the CMD met
 .scr is the self-contained single file, so no content folder, stub.json or ProgramData copy is
 needed. Versioning: detection is file existence, so each version gets a new name (ScreenSaver-v2)
 and supersedes the previous app. Verified on Windows Server 2025 from a 32-bit cmd via sysnative.
+
+## D8 Publish-<Name>.ps1 instead of manual app creation (2026-12-03, owner chose option 1)
+The tool generates a PowerShell script the admin runs once on their own workstation. It uses only
+Microsoft.Graph.Authentication (Connect-MgGraph, delegated DeviceManagementApps.ReadWrite.All), then
+beta Graph: create win32LobApp with all fields, contentVersions, files, Azure block upload (6 MiB,
+SAS renewal after 7 min), commit with the Detection.xml encryption info, committedContentVersion,
+optional supersedence (replace) and Required assignment. No app registration and no secrets.
+-ValidateOnly reads and checks the package without signing in. Verified on Windows PowerShell 5.1
+(parse + ValidateOnly). The Graph upload path is unverified until the lab tenant has Intune.

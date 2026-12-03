@@ -185,3 +185,17 @@ describe('scripts', () => {
     expect(v.policy).toContain('300 seconds');
   });
 });
+
+describe('publish script', async () => {
+  const { publishPs1, publishFileName } = await import('./publish');
+  it('fills every placeholder and matches the Intune values', () => {
+    const c = sampleInput().config;
+    const s = publishPs1(c);
+    expect(s).not.toMatch(/__[A-Z]+__/);
+    expect(s.includes('\r\n')).toBe(true);
+    expect(s).toContain("Install     = '%windir%\\sysnative\\cmd.exe /c install.cmd'");
+    expect(s).toContain("Uninstall   = '%windir%\\sysnative\\cmd.exe /c del /f /q %SystemRoot%\\System32\\Lobby.scr'");
+    expect(s).toContain("ScrFile     = 'Lobby.scr'");
+    expect(publishFileName(c)).toBe('Publish-Lobby.ps1');
+  });
+});

@@ -12,3 +12,9 @@
 - Mixed DPI (100 % + 150 %): each monitor shows a full copy, no stretching across the seam.
 - Single video playlist loops without a black frame.
 - Check %LOCALAPPDATA%\VideoScreensaver\player.log after each run.
+
+## Publish script (needs a tenant with Intune)
+- Run Publish-<Name>.ps1 next to the .intunewin: app appears in Intune > Apps > Windows with the
+  install, uninstall, detection and return codes filled in, content committed.
+- -AssignToGroup and -Supersede create the assignment and the supersedence relationship.
+- Install on an enrolled device: file appears in %SystemRoot%\System32, detection passes.

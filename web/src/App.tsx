@@ -10,6 +10,7 @@ import { writeIntuneWin } from './core/intunewin';
 import { type InstallOptions, installCmd, INSTALL_FILE, intuneValues, STUB_NAME } from './core/scripts';
 import { type Source } from './core/stream';
 import { saveWithWriter, downloadText } from './core/browser';
+import { publishPs1, publishFileName } from './core/publish';
 import './App.css';
 
 const FITS: Fit[] = ['cover', 'contain', 'stretch'];
@@ -246,6 +247,11 @@ function App() {
                 <strong>{INSTALL_FILE}</strong>
                 <button type="button" onClick={() => downloadText(INSTALL_FILE, installCmd(config))}>Download</button>
               </div>
+              <div className="srow">
+                <strong>{publishFileName(config)}</strong>
+                <button type="button" onClick={() => downloadText(publishFileName(config), publishPs1(config))}>Download</button>
+              </div>
+              <p className="stubline">Creates the app in Intune for you: put it next to the .intunewin and run <code>powershell -ExecutionPolicy Bypass -File .\{publishFileName(config)}</code>. It signs you in to Microsoft Graph, creates the Win32 app with the values below and uploads the package. Add <code>-AssignToGroup "Group name"</code> to assign it as Required, and <code>-Supersede "ScreenSaver-v1"</code> to replace an older version.</p>
               <h4>Intune: add as a Windows app (.intunewin)</h4>
               <dl className="iv">
                 <dt>Install command</dt><dd><code>{iv.installCommand}</code></dd>
