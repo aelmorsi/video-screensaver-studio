@@ -95,6 +95,13 @@ lengths and nothing after it: the 8-byte alignment is zero bytes at the end of t
 so WIN_CERTIFICATE.dwLength = security directory Size = 8 + DER length. Those two fields and the PE
 checksum are updated (none are in the digest). The player finds the trailer in the
 first 256 KiB of the table (the trailer's offset must point right after itself).
+Second finding (CI bisection, tests/sig-variants.mts): Windows 26100 also reports "malformed,
+MS13-098" when the carrier holds readable ZIP structures (local headers and central directory with
+names). Zeros, random bytes, a bare "PK\x03\x04", "MZ" and DER-like bytes of any size up to 1 MB
+pass. So the signed layout uses trailer version 2: the zip bytes are XORed with the position mask
+(i*167+0x5A) & 0xFF (i = offset within the zip). FileReader in the player undoes it for every read
+in the payload range. This hides the structure from that check; it is not encryption. Unsigned
+stubs keep version 1 (plain zip after the stub).
 Verified: vitest on a structurally valid PKCS#7 (digest-covered bytes identical, exact DER),
 osslsigncode 2.8 verify ok with identical digest, OpenSSL lists the carrier as a valid v3
 certificate, player_tests read the payload. CI signs the stub with a throwaway certificate trusted

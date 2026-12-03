@@ -39,11 +39,30 @@ function totalBytes(p: PackageInput) {
   return p.stub.size + p.media.reduce((a, m) => a + m.src.size, 0);
 }
 
-export function buildTrailer(payloadOffset: number, payloadLength: number): Uint8Array {
+/**
+ * Payload version 2 (signed player, DECISIONS D9): the zip bytes are XORed with this position
+ * based mask. Windows 26100 reports a signature as malformed when its certificate table contains
+ * readable ZIP structures; the mask hides them. Not a security measure.
+ */
+export const maskByte = (i: number) => (i * 167 + 0x5a) & 0xff;
+
+class MaskSink implements ByteSink {
+  private pos = 0;
+  private inner: ByteSink;
+  constructor(inner: ByteSink) { this.inner = inner; }
+  async write(b: Uint8Array) {
+    const m = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) m[i] = b[i] ^ maskByte(this.pos + i);
+    this.pos += b.length;
+    await this.inner.write(m);
+  }
+}
+
+export function buildTrailer(payloadOffset: number, payloadLength: number, version = 1): Uint8Array {
   const t = new Uint8Array(TRAILER_SIZE);
   const dv = new DataView(t.buffer);
   t.set(new TextEncoder().encode(TRAILER_MAGIC), 0);
-  dv.setUint32(8, 1, true); // version
+  dv.setUint32(8, version, true); // 1 plain, 2 masked
   dv.setUint32(12, 0, true); // reserved
   dv.setBigUint64(16, BigInt(payloadOffset), true);
   dv.setBigUint64(24, BigInt(payloadLength), true);
@@ -148,7 +167,7 @@ export async function writeEmbeddedScr(p: PackageInput, sink: ByteSink, opt: Run
   const dv = new DataView(pe.buffer);
   dv.setUint32(sig.dirOffset + 4, lay.tableSize, true);
   const trailerAt = sig.certOffset + lay.head.length;
-  const trailer = buildTrailer(trailerAt + TRAILER_SIZE, zipLen);
+  const trailer = buildTrailer(trailerAt + TRAILER_SIZE, zipLen, 2);
 
   const emit = async (target: ByteSink, progress: boolean) => {
     const out = new CountingSink(target);
@@ -158,7 +177,7 @@ export async function writeEmbeddedScr(p: PackageInput, sink: ByteSink, opt: Run
     if (progress) tick(stubAll.length);
     await out.write(trailer);
     const zipStart = out.count;
-    await writePayloadZip(p, out, opt, progress ? tick : undefined);
+    await writePayloadZip(p, new MaskSink(out), opt, progress ? tick : undefined);
     if (out.count - zipStart !== zipLen) throw new Error('payload size changed while writing');
     if (lay.valuePad) await out.write(new Uint8Array(lay.valuePad));
     await out.write(lay.tail);

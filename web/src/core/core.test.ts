@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 import { defaultConfig, validateConfig, type ScreensaverConfig } from './config';
 import { placeItem } from './previewMath';
 import { CbcEncryptStream, MemorySink, bytesSource, concat } from './stream';
-import { writeEmbeddedScr, writeSidecarZip, parseTrailer, findSignature, TRAILER_SIZE, type PackageInput } from './payload';
+import { writeEmbeddedScr, writeSidecarZip, parseTrailer, findSignature, maskByte, TRAILER_SIZE, type PackageInput } from './payload';
 import { writeIntuneWin, writePackageFolderZip } from './intunewin';
 import { installCmd, intuneValues, uninstallCommand } from './scripts';
 
@@ -259,7 +259,10 @@ describe('signed stub keeps its Authenticode signature (D9)', () => {
     const at = Buffer.from(out).indexOf('VSSPAYLD', head, 'latin1');
     const t = parseTrailer(out.subarray(at, at + TRAILER_SIZE))!;
     expect(t.offset).toBe(at + TRAILER_SIZE);
-    const files = unzipSync(out.subarray(t.offset, t.offset + t.length));
+    expect(t.version).toBe(2);
+    const masked = out.subarray(t.offset, t.offset + t.length);
+    expect(Buffer.from(masked).includes(Buffer.from('PK\x03\x04', 'latin1'))).toBe(false); // no visible zip
+    const files = unzipSync(masked.map((x, i) => x ^ maskByte(i)));
     expect(Object.keys(files).sort()).toEqual(['config.json', 'media/001.jpg', 'media/intro.mp4']);
   });
   it('derLength uses the minimal DER form', async () => {

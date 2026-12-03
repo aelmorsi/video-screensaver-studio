@@ -266,10 +266,18 @@ public:
     bool read(uint64_t off, void* dst, size_t n) {
         if (off + n > size_ || off + n < off) return false;
         f_.clear(); f_.seekg((std::streamoff)off); f_.read((char*)dst, (std::streamsize)n);
-        return (size_t)f_.gcount() == n;
+        if ((size_t)f_.gcount() != n) return false;
+        if (maskEnd_ > maskStart_) { // payload version 2: undo the mask (DECISIONS D9)
+            uint8_t* d = (uint8_t*)dst;
+            const uint64_t a = std::max(off, maskStart_), b = std::min(off + n, maskEnd_);
+            for (uint64_t i = a; i < b; ++i) d[i - off] ^= maskByte(i - maskStart_);
+        }
+        return true;
     }
+    void setMask(uint64_t start, uint64_t end) { maskStart_ = start; maskEnd_ = end; }
+    static uint8_t maskByte(uint64_t i) { return (uint8_t)((i * 167u + 0x5Au) & 0xFFu); }
 private:
-    std::ifstream f_; uint64_t size_ = 0;
+    std::ifstream f_; uint64_t size_ = 0, maskStart_ = 0, maskEnd_ = 0;
 };
 
 // Returns the absolute offset where the trailer starts, or 0 if none. Handles an unsigned file
@@ -317,10 +325,12 @@ inline bool readPayload(FileReader& f, Payload& p, std::string& err) {
     if (!at) { err = "no embedded payload"; return false; }
     p.trailer.resize(kTrailer);
     if (!f.read(at, p.trailer.data(), kTrailer)) { err = "trailer unreadable"; return false; }
-    if (rd32(p.trailer.data() + 8) != 1) { err = "payload version not supported"; return false; }
+    const uint32_t ver = rd32(p.trailer.data() + 8);
+    if (ver != 1 && ver != 2) { err = "payload version not supported"; return false; }
     p.offset = rd64(p.trailer.data() + 16); p.length = rd64(p.trailer.data() + 24);
     const bool after = p.offset == at + kTrailer; // D9 layout: zip follows the trailer
     if (p.length < 22 || p.offset + p.length < p.offset || p.offset + p.length > (after ? f.size() : at)) { err = "payload bounds invalid"; return false; }
+    if (ver == 2) f.setMask(p.offset, p.offset + p.length);
     // End of central directory: search the last 64 KiB + 22 bytes of the ZIP.
     const uint64_t tail = std::min<uint64_t>(p.length, 65535 + 22);
     std::vector<uint8_t> buf((size_t)tail);
