@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <bcrypt.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
