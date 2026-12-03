@@ -20,7 +20,14 @@ if (process.argv[4]) {
   const at = real.indexOf('VSSPAYLD', sig.certOffset, 'latin1');
   const len = Number(real.readBigUInt64LE(at + 24));
   variants.push(['realvalue', real.subarray(at, at + 32 + len)]);
-  variants.push(['realzip', real.subarray(at + 32, at + 32 + len)]);
+  const zip = real.subarray(at + 32, at + 32 + len);
+  variants.push(['realzip', zip]);
+  const step = Math.ceil(zip.length / 16);
+  for (let k = 0; k < 16; k++) {
+    const v = Buffer.alloc(zip.length, 0x41);
+    zip.copy(v, k * step, k * step, Math.min(zip.length, (k + 1) * step));
+    variants.push([`slice${String(k).padStart(2, '0')}`, v]);
+  }
 }
 for (const [name, v] of variants) {
   const lay = carrierLayout(stub.subarray(sig.certOffset), v.length);
