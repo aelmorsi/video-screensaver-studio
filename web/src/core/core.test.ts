@@ -8,7 +8,7 @@ import { placeItem } from './previewMath';
 import { CbcEncryptStream, MemorySink, bytesSource, concat } from './stream';
 import { writeEmbeddedScr, writeSidecarZip, parseTrailer, TRAILER_SIZE, type PackageInput } from './payload';
 import { writeIntuneWin, writePackageFolderZip } from './intunewin';
-import { installPs1, uninstallPs1, intuneValues } from './scripts';
+import { installCmd, intuneValues, uninstallCommand } from './scripts';
 
 const golden = JSON.parse(readFileSync(new URL('../../../tests/golden/preview-math.json', import.meta.url), 'utf8'));
 
@@ -29,7 +29,7 @@ async function bytesOf(src: { size: number; slice(s: number, e: number): { array
   return new Uint8Array(await src.slice(0, src.size).arrayBuffer());
 }
 
-const opts = { setUserValues: false, timeoutSec: 600, passwordOnResume: true };
+const opts = { timeoutSec: 300, passwordOnResume: true };
 
 describe('preview math (golden)', () => {
   it(`matches ${golden.cases.length} golden cases`, () => {
@@ -138,10 +138,19 @@ describe('Output B .intunewin', () => {
     expect(plain.length).toBe(Number(tag('UnencryptedContentSize')));
     expect(createHash('sha256').update(plain).digest('base64')).toBe(tag('FileDigest'));
     expect(tag('ProfileIdentifier')).toBe('ProfileVersion1');
-    expect(tag('SetupFile')).toBe('Install.ps1');
+    expect(tag('SetupFile')).toBe('install.cmd');
+    expect(tag('Name')).toBe('install.cmd');
     const inner = unzipSync(new Uint8Array(plain));
-    expect(Object.keys(inner).sort()).toEqual(['Install.ps1', 'Uninstall.ps1', 'VideoSaverStub.scr', 'content/config.json', 'content/media/001.jpg', 'content/media/intro.mp4']);
-    expect(Buffer.from(inner['VideoSaverStub.scr']).equals(Buffer.from(await bytesOf(p.stub)))).toBe(true);
+    expect(Object.keys(inner).sort()).toEqual(['Lobby.scr', 'install.cmd']);
+    // The packaged .scr is the single-file output: stub first, payload trailer last.
+    const scr = Buffer.from(inner['Lobby.scr']);
+    const stub = Buffer.from(await bytesOf(p.stub));
+    expect(scr.subarray(0, stub.length).equals(stub)).toBe(true);
+    const t = parseTrailer(new Uint8Array(scr.subarray(scr.length - TRAILER_SIZE)));
+    expect(t?.offset).toBe(stub.length);
+    const emb = new MemorySink();
+    await writeEmbeddedScr(p, emb);
+    expect(scr.equals(Buffer.from(emb.bytes()))).toBe(true);
     expect(r.size).toBe(sink.bytes().length);
     const [doneLast, totalLast] = progress.at(-1)!;
     expect(doneLast).toBe(totalLast);
@@ -149,7 +158,7 @@ describe('Output B .intunewin', () => {
   it('package folder zip has the same file set', async () => {
     const sink = new MemorySink();
     await writePackageFolderZip(sampleInput(), opts, sink);
-    expect(Object.keys(unzipSync(sink.bytes())).length).toBe(6);
+    expect(Object.keys(unzipSync(sink.bytes())).sort()).toEqual(['Lobby.scr', 'install.cmd']);
   });
   it('cancels', async () => {
     const ac = new AbortController();
@@ -159,17 +168,20 @@ describe('Output B .intunewin', () => {
 });
 
 describe('scripts', () => {
-  it('Install.ps1 writes Version last and uses CRLF', () => {
-    const s = installPs1(sampleInput().config, { ...opts, setUserValues: true });
+  it('install.cmd copies the single .scr to System32 with CRLF and returns the copy result', () => {
+    const s = installCmd(sampleInput().config);
     expect(s.includes('\r\n')).toBe(true);
-    expect(s.indexOf("-Name 'Version'")).toBeGreaterThan(s.indexOf("-Name 'UserValuesSet'"));
-    expect(s).toContain("$Vendor  = 'Contoso'");
-    expect(uninstallPs1(sampleInput().config)).toContain('Remove-Item -Path $RegKey');
+    expect(s).toContain('copy /y "Lobby.scr" "%SystemRoot%\\System32\\"');
+    expect(s).toContain('exit /b %errorlevel%');
+    expect(s).not.toMatch(/powershell/i);
   });
-  it('intune values name the registry detection', () => {
-    const v = intuneValues(sampleInput().config, opts);
-    expect(v.detection).toContain('HKLM\\SOFTWARE\\Contoso\\VideoScreensaver\\Lobby');
-    expect(v.detection).toContain('Value: 1.2.0');
-    expect(v.policy).toContain('C:\\ProgramData\\Contoso\\Screensaver\\Lobby\\Lobby.scr');
+  it('intune values match the file detection', () => {
+    const c = sampleInput().config;
+    const v = intuneValues(c, opts);
+    expect(v.installCommand).toBe('%windir%\\sysnative\\cmd.exe /c install.cmd');
+    expect(v.uninstallCommand).toBe('%windir%\\sysnative\\cmd.exe /c del /f /q %SystemRoot%\\System32\\Lobby.scr');
+    expect(uninstallCommand({ ...c, name: 'My Saver' })).toContain('"%SystemRoot%\\System32\\My Saver.scr"');
+    expect(v.detection).toContain('File or folder: Lobby.scr');
+    expect(v.policy).toContain('300 seconds');
   });
 });

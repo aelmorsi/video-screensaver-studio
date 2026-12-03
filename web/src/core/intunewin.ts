@@ -12,15 +12,15 @@
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type { PackageInput } from './payload';
-import { assertPackageInput, configBytes } from './payload';
-import { type InstallOptions, installPs1, uninstallPs1, STUB_NAME } from './scripts';
+import { assertPackageInput, embeddedScrSource } from './payload';
+import { type InstallOptions, installCmd, scrFileName, INSTALL_FILE } from './scripts';
 import {
   type ByteSink, type RunOptions, type Source, CbcEncryptStream, CountingSink, ZipStreamWriter,
   bytesSource, toBase64, checkCancel,
 } from './stream';
 
 export const TOOL_VERSION = '1.8.7.0'; // what IntuneWinAppUtil 6.2509.50.0 writes (checked 2026-12-02)
-export const SETUP_FILE = 'Install.ps1';
+export const SETUP_FILE = INSTALL_FILE;
 export const INNER_NAME = 'IntunePackage.intunewin';
 
 export interface EncryptionInfo {
@@ -32,19 +32,19 @@ export interface EncryptionInfo {
   unencryptedSize: number;
 }
 
-/** The package source folder as zip entries (what IntuneWinAppUtil -c would get). */
-export function sourceFolder(p: PackageInput, o: InstallOptions): { path: string; src: Source; deflate: boolean }[] {
+/** The package source folder as zip entries (what IntuneWinAppUtil -c would get):
+ *  install.cmd + one self-contained <Name>.scr (stub + embedded payload, DECISIONS D7). */
+export type SourceFile = { path: string; src: Source; deflate: boolean };
+export async function sourceFolder(p: PackageInput, _o: InstallOptions): Promise<SourceFile[]> {
   const enc = (s: string) => bytesSource(new TextEncoder().encode(s));
   return [
-    { path: SETUP_FILE, src: enc(installPs1(p.config, o)), deflate: true },
-    { path: 'Uninstall.ps1', src: enc(uninstallPs1(p.config)), deflate: true },
-    { path: STUB_NAME, src: p.stub, deflate: true },
-    { path: 'content/config.json', src: bytesSource(configBytes(p.config)), deflate: true },
-    ...p.media.map(m => ({ path: `content/${m.path}`, src: m.src, deflate: false })),
+    { path: SETUP_FILE, src: enc(installCmd(p.config)), deflate: true },
+    // Media is already compressed; deflate would burn CPU for a few percent.
+    { path: scrFileName(p.config), src: await embeddedScrSource(p), deflate: false },
   ];
 }
 
-async function writeInnerZip(files: ReturnType<typeof sourceFolder>, sink: ByteSink, mtime: Date, opt: RunOptions, tick: (n: number) => void) {
+async function writeInnerZip(files: SourceFile[], sink: ByteSink, mtime: Date, opt: RunOptions, tick: (n: number) => void) {
   const zip = new ZipStreamWriter(sink, mtime);
   for (const f of files) await zip.addFile(f.path, f.src, f.deflate, opt, tick);
   await zip.end();
@@ -105,7 +105,7 @@ export async function writeIntuneWin(
   keys?: { encryptionKey: Uint8Array; macKey: Uint8Array; iv: Uint8Array },
 ): Promise<IntuneWinResult> {
   assertPackageInput(p);
-  const files = sourceFolder(p, o);
+  const files = await sourceFolder(p, o);
   const total = 2 * files.reduce((a, f) => a + f.src.size, 0);
   let done = 0;
   const tick = (n: number) => { done += n; opt.onProgress?.(done, total); };
@@ -142,7 +142,7 @@ export async function writeIntuneWin(
 /** Plain zip of the package folder, for people who run IntuneWinAppUtil themselves. */
 export async function writePackageFolderZip(p: PackageInput, o: InstallOptions, sink: ByteSink, opt: RunOptions = {}) {
   assertPackageInput(p);
-  const files = sourceFolder(p, o);
+  const files = await sourceFolder(p, o);
   const total = files.reduce((a, f) => a + f.src.size, 0);
   let done = 0;
   const out = new CountingSink(sink);

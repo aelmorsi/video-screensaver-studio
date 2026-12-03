@@ -73,7 +73,9 @@ export async function writeEmbeddedScr(p: PackageInput, sink: ByteSink, opt: Run
     tick(part.length);
   }
   const payloadOffset = out.count;
-  const zip = new ZipStreamWriter(out);
+  // Fixed mtime: the player ignores it, and identical input then gives an identical .scr
+  // (reproducible builds, stable player cache folder, stable hashes in the cross tests).
+  const zip = new ZipStreamWriter(out, new Date(2020, 0, 1));
   const cfg = configBytes(p.config);
   await zip.addFile('config.json', { size: cfg.length, slice: (s, e) => ({ arrayBuffer: async () => cfg.slice(s, e).buffer as ArrayBuffer }) }, false, opt);
   for (const m of p.media) await zip.addFile(m.path, m.src, false, opt, tick);
@@ -99,4 +101,11 @@ export async function writeSidecarZip(p: PackageInput, sink: ByteSink, opt: RunO
   for (const m of p.media) await zip.addFile(`${base}.content/${m.path}`, m.src, false, opt, tick);
   await zip.end();
   return out.count;
+}
+
+/** The single-file .scr as a Blob-backed Source (used inside the Intune package). */
+export async function embeddedScrSource(p: PackageInput, opt: RunOptions = {}): Promise<Source> {
+  const parts: Uint8Array[] = [];
+  await writeEmbeddedScr(p, { write: async c => { parts.push(c.slice()); } }, opt);
+  return new Blob(parts as BlobPart[]) as unknown as Source;
 }

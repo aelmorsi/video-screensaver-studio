@@ -7,7 +7,7 @@ import { placeItem } from './core/previewMath';
 import { type PackageInput, type MediaFile } from './core/payload';
 import { writeSidecarZip, writeEmbeddedScr } from './core/payload';
 import { writeIntuneWin } from './core/intunewin';
-import { type InstallOptions, installPs1, uninstallPs1, intuneValues, STUB_NAME } from './core/scripts';
+import { type InstallOptions, installCmd, INSTALL_FILE, intuneValues, STUB_NAME } from './core/scripts';
 import { type Source } from './core/stream';
 import { saveWithWriter, downloadText } from './core/browser';
 import './App.css';
@@ -24,8 +24,8 @@ function sanitizePath(name: string): string {
 }
 
 function App() {
-  const [config, setConfig] = useState<ScreensaverConfig>(() => ({ ...defaultConfig(), name: 'My Screensaver' }));
-  const [opts, setOpts] = useState<InstallOptions>({ setUserValues: false, timeoutSec: 600, passwordOnResume: true });
+  const [config, setConfig] = useState<ScreensaverConfig>(() => ({ ...defaultConfig(), name: 'ScreenSaver-v1' }));
+  const [opts, setOpts] = useState<InstallOptions>({ timeoutSec: 300, passwordOnResume: true });
   const [sel, setSel] = useState(0);
   const [stub, setStub] = useState<{ src: Source; name: string; placeholder: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -153,8 +153,8 @@ function App() {
   return (
     <div className="vss">
       <header className="vss-top">
-        <h1>Video Screensaver Studio</h1>
-        <p>Build a Windows screensaver (.scr) from your images and videos, and package it for Microsoft Intune. Everything runs in your browser — nothing is uploaded.</p>
+        <h1>Screensaver Maker</h1>
+        <p>Turn your photos and videos into one Windows screensaver file (.scr), and package it for Microsoft Intune. Everything runs in your browser and nothing is uploaded.</p>
       </header>
 
       <div className="vss-grid">
@@ -217,14 +217,6 @@ function App() {
           <h3>Deployment</h3>
           <label>Idle timeout (seconds) <input type="number" min={60} max={86400} value={opts.timeoutSec} onChange={e => setOpts(o => ({ ...o, timeoutSec: +e.target.value }))} /></label>
           <label className="chk"><input type="checkbox" checked={opts.passwordOnResume} onChange={e => setOpts(o => ({ ...o, passwordOnResume: e.target.checked }))} /> Require password on resume</label>
-          <label className="chk"><input type="checkbox" checked={opts.setUserValues} onChange={e => setOpts(o => ({ ...o, setUserValues: e.target.checked }))} /> Also set it active for existing users</label>
-          <hr />
-          <h3>Player</h3>
-          <p className="stubline">{stub ? (stub.placeholder ? '⚠ No working player is bundled, export is disabled. Load a VideoSaverStub.scr build below.' : '✓ Player 0.1.6 loaded (not code-signed yet).') : '… loading player'}</p>
-          <label className="filebtn small">
-            Replace player (.scr)
-            <input type="file" accept=".scr,.exe" hidden onChange={e => { const f = e.target.files?.[0]; if (f) setStub({ src: f as unknown as Source, name: f.name, placeholder: false }); e.target.value = ''; }} />
-          </label>
         </section>
 
         <section className="panel export">
@@ -240,9 +232,10 @@ function App() {
               {busy === 'intunewin' ? 'Working…' : 'Intune package (.intunewin)'}
             </button>
                         <button type="button" className="ghost" onClick={() => setShowScripts(s => !s)}>
-              {showScripts ? 'Hide' : 'Show'} install scripts &amp; Intune values
+              {showScripts ? 'Hide' : 'Show'} install script &amp; Intune values
             </button>
           </div>
+          {stub?.placeholder && <p className="err">The screensaver player could not be loaded, so export is disabled. Reload the page.</p>}
           <p className="stubline">The .scr holds the player and all your media in one file. Windows marks files downloaded from the internet: if SmartScreen shows "Windows protected your PC", choose More info, then Run anyway, or right-click the file, Properties, tick Unblock. To install it, right-click the .scr and choose Install.</p>
           {busy && <div className="bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>}
           {msg && <p className={msg.kind === 'ok' ? 'ok' : 'err'}>{msg.text}</p>}
@@ -250,12 +243,8 @@ function App() {
           {showScripts && (
             <div className="scripts">
               <div className="srow">
-                <strong>Install.ps1</strong>
-                <button type="button" onClick={() => downloadText('Install.ps1', installPs1(config, opts))}>Download</button>
-              </div>
-              <div className="srow">
-                <strong>Uninstall.ps1</strong>
-                <button type="button" onClick={() => downloadText('Uninstall.ps1', uninstallPs1(config))}>Download</button>
+                <strong>{INSTALL_FILE}</strong>
+                <button type="button" onClick={() => downloadText(INSTALL_FILE, installCmd(config))}>Download</button>
               </div>
               <h4>Intune: add as a Windows app (.intunewin)</h4>
               <dl className="iv">

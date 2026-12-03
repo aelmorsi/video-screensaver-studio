@@ -36,10 +36,10 @@ const media = [
   { path: 'media/b.mp4', src: bytesSource(new Uint8Array(randomBytes(small ? 40_000 : 3_000_000))) },
 ];
 const input = { config: cfg, stub: bytesSource(stub), media };
-const opts = { setUserValues: false, timeoutSec: 600, passwordOnResume: true };
+const opts = { timeoutSec: 300, passwordOnResume: true };
 
 const expected: Record<string, string> = {};
-for (const f of sourceFolder(input, opts)) {
+for (const f of await sourceFolder(input, opts)) {
   const b = new Uint8Array(await f.src.slice(0, f.src.size).arrayBuffer());
   expected[f.path] = createHash('sha256').update(b).digest('hex');
 }
