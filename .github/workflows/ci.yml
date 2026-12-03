@@ -75,7 +75,7 @@ jobs:
             if ($r.items.Count -lt 1) { throw "$n no items" }
             if ($r.version -notlike '0.1.*') { throw "$n version resource wrong: $($r.version)" }
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: VideoSaverStub
           path: build/Release/VideoSaverStub.scr
