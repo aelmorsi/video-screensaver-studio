@@ -1,0 +1,4 @@
+#pragma once
+#define VSS_VERSION "@VSS_VERSION@"
+#define VSS_VER_STR "@VSS_VERSION@"
+#define VSS_VER_COMMA @VSS_VER_COMMA@

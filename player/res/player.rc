@@ -1,5 +1,6 @@
 #include <winres.h>
 #include "resource.h"
+#include "version.h"
 #ifndef VSS_VER_COMMA
 #define VSS_VER_COMMA 0,0,0,0
 #endif

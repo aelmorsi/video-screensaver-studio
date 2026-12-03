@@ -44,10 +44,12 @@ jobs:
           $p = [Diagnostics.Process]::Start($si)
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'selftest did not exit in 60 s' }
           "exit code $($p.ExitCode)"
+          if ($p.ExitCode -notin 0,1) { throw "player crashed: exit code $($p.ExitCode)" }
           $r = Get-Content selftest.json -Raw | ConvertFrom-Json
           $r | ConvertTo-Json -Depth 5
           if ($r.source -ne 'embedded payload') { throw "payload not found: $($r.error)" }
           if ($r.items.Count -lt 1) { throw 'no items' }
+          if ($r.version -notlike '0.1.*') { throw "version resource wrong: $($r.version)" }
       - uses: actions/upload-artifact@v4
         with:
           name: VideoSaverStub

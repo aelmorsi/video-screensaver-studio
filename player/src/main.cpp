@@ -23,14 +23,12 @@
 #include <random>
 #include "common.h"
 #include "../res/resource.h"
+#include "version.h"
 
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 using namespace vss;
 
-#ifndef VSS_VERSION
-#define VSS_VERSION "0.0.0"
-#endif
 
 // ---------------------------------------------------------------- utilities
 static std::wstring widen(const std::string& s) {
@@ -684,6 +682,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (g.notify) { g.notify->Release(); g.notify = nullptr; }
     for (auto& w : g.wins) if (IsWindow(w.hwnd)) DestroyWindow(w.hwnd);
     g.wins.clear();
+    // Release every COM object before MFShutdown/CoUninitialize, not in static destructors.
+    g.cur = Visual{}; g.prev = Visual{};
+    g.videoTex.Reset(); g.prevTex.Reset(); g.dxgiMgr.Reset();
+    g.textFmt.Reset(); g.dwrite.Reset(); g.wic.Reset(); g.loadDc.Reset(); g.d2dDevice.Reset(); g.d2dFactory.Reset();
+    if (g.d3dCtx) { g.d3dCtx->ClearState(); g.d3dCtx->Flush(); }
+    g.d3dCtx.Reset(); g.d3d.Reset();
     MFShutdown(); CoUninitialize();
     logLine("exit %d", rc);
     return rc;
