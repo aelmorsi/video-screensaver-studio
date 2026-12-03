@@ -239,10 +239,7 @@ function App() {
             <button type="button" disabled={!canExport || !!busy} onClick={() => run('intunewin')}>
               {busy === 'intunewin' ? 'Working…' : 'Intune package (.intunewin)'}
             </button>
-            <button type="button" className="ghost" disabled={!canExport || !!busy} onClick={() => run('sidecar')}>
-              {busy === 'sidecar' ? 'Working…' : 'Folder version (.zip)'}
-            </button>
-            <button type="button" className="ghost" onClick={() => setShowScripts(s => !s)}>
+                        <button type="button" className="ghost" onClick={() => setShowScripts(s => !s)}>
               {showScripts ? 'Hide' : 'Show'} install scripts &amp; Intune values
             </button>
           </div>
