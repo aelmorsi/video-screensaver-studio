@@ -38,7 +38,7 @@ function App() {
 
   // Load the bundled player stub so the app is self-contained. Users can replace it below.
   useEffect(() => {
-    const url = import.meta.env.BASE_URL + STUB_NAME + '?v=0.1.6';
+    const url = import.meta.env.BASE_URL + STUB_NAME + '?v=0.1.23';
     fetch(url).then(async r => {
       if (!r.ok) return;
       const blob = await r.blob();
