@@ -1,8 +1,48 @@
 name: ci
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
-  placeholder:
-    runs-on: ubuntu-latest
+  player:
+    runs-on: windows-latest
     steps:
-      - run: echo "filled in Phase 5"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build player (Release x64)
+        run: |
+          cmake -S player -B build -A x64 -DVSS_VERSION=0.1.${{ github.run_number }}
+          cmake --build build --config Release
+      - name: Binary size
+        shell: pwsh
+        run: |
+          $f = Get-Item build/Release/VideoSaverStub.scr
+          "VideoSaverStub.scr: $([math]::Round($f.Length/1KB)) KB"
+          if ($f.Length -ge 1MB) { throw "stub is over 1 MB" }
+      - name: Web tests and sample outputs
+        working-directory: web
+        run: |
+          npm ci
+          npx vitest run
+          npx tsx ../tests/make-sample.mts ../build/Release/VideoSaverStub.scr --small
+      - name: Player unit tests
+        run: build/Release/player_tests.exe tests/golden/preview-math.json tests/out
+      - name: Self test finds the embedded payload
+        shell: pwsh
+        run: |
+          $p = Start-Process tests/out/Sample.scr -ArgumentList '/selftest', "$PWD\selftest.json" -Wait -PassThru
+          $r = Get-Content selftest.json -Raw | ConvertFrom-Json
+          $r | ConvertTo-Json -Depth 5
+          if ($r.source -ne 'embedded payload') { throw "payload not found: $($r.error)" }
+          if ($r.items.Count -lt 1) { throw 'no items' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoSaverStub
+          path: build/Release/VideoSaverStub.scr
