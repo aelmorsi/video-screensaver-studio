@@ -112,3 +112,4 @@ a { color: var(--accent); }
 @media (max-width: 860px) { .site-header nav a { border-radius: 10px; } .site-header nav a.active { box-shadow: none; } }
 .panel label.filebtn { color: var(--accent-ink); margin: 0; }
 .panel label.filebtn.small { color: var(--accent); }
+:root { accent-color: var(--accent); }

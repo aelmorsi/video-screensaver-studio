@@ -60,3 +60,12 @@ Downloaded files always carry Mark of the Web; the UI explains SmartScreen "Run 
   feature there, otherwise videos are skipped and logged. Windows 10/11 have it.
 - The .scr shell verb is `"%1" /S` and drops extra arguments, so /selftest must be started with
   CreateProcess (not ShellExecute). /S never overrides an explicit /p, /c or /selftest.
+
+## D7 Intune package = install.cmd + single .scr, no PowerShell (2026-12-03, owner)
+The owner's existing Intune app uses `%windir%\sysnative\cmd.exe /c install.cmd` (copy the .scr to
+System32), uninstall `... /c del %SystemRoot%\System32\<name>.scr` and a "file exists" detection.
+PowerShell scripts can be blocked by a machine execution policy set through GPO (MachinePolicy
+scope wins over -ExecutionPolicy Bypass), so the package now follows the CMD method. The packaged
+.scr is the self-contained single file, so no content folder, stub.json or ProgramData copy is
+needed. Versioning: detection is file existence, so each version gets a new name (ScreenSaver-v2)
+and supersedes the previous app. Verified on Windows Server 2025 from a 32-bit cmd via sysnative.
