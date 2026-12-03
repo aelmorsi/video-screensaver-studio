@@ -90,9 +90,10 @@ Method: the certificate table is rebuilt with one extra X.509 v3 certificate app
 SignedData.certificates (what Google's certificate_tag does now). It carries a private extension,
 OID 2.25.16846558868267681965815987686476346049, whose OCTET STRING is [32-byte trailer][STORE zip].
 The certificates SET is outside the signed attributes and certificates outside the signer chain are
-not validated, so the Authenticode digest and signature are unchanged. DER is exact (minimal
-lengths, at most 7 zero bytes of alignment), WIN_CERTIFICATE.dwLength, the security directory Size
-and the PE checksum are updated (none are in the digest). The player finds the trailer in the
+not validated, so the Authenticode digest and signature are unchanged. DER is exact with minimal
+lengths and nothing after it: the 8-byte alignment is zero bytes at the end of the carrier value,
+so WIN_CERTIFICATE.dwLength = security directory Size = 8 + DER length. Those two fields and the PE
+checksum are updated (none are in the digest). The player finds the trailer in the
 first 256 KiB of the table (the trailer's offset must point right after itself).
 Verified: vitest on a structurally valid PKCS#7 (digest-covered bytes identical, exact DER),
 osslsigncode 2.8 verify ok with identical digest, OpenSSL lists the carrier as a valid v3

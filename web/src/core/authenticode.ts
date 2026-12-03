@@ -52,9 +52,11 @@ function readTlv(b: Uint8Array, pos: number): Tlv {
 export interface CarrierLayout {
   /** New WIN_CERTIFICATE bytes before the carrier value (8 byte header + PKCS#7 up to the value). */
   head: Uint8Array;
-  /** Bytes after the carrier value: end of the extra certificate, rest of SignedData, alignment. */
+  /** Zero bytes to write after the caller's data, still inside the carrier value (alignment). */
+  valuePad: number;
+  /** Bytes after the carrier value: end of the extra certificate and the rest of SignedData. */
   tail: Uint8Array;
-  /** New certificate table size (WIN_CERTIFICATE.dwLength and security directory Size). */
+  /** New certificate table size: WIN_CERTIFICATE.dwLength = security directory Size = 8 + DER. */
   tableSize: number;
 }
 
@@ -87,8 +89,17 @@ export function carrierLayout(table: Uint8Array, valueLen: number): CarrierLayou
   const oldCerts = pk.subarray(certs.pos + certs.t.hl, certs.pos + certs.t.hl + certs.t.len);
   const post = pk.subarray(certs.pos + certs.t.hl + certs.t.len, sdEnd);
 
+  // Windows (MS13-098 check, default on build 26100) wants nothing after the DER, so the table is
+  // aligned to 8 by zero bytes at the end of the carrier value instead of padding after the PKCS#7.
+  for (let valuePad = 0; valuePad < 16; valuePad++) {
+    const r = build(valueLen + valuePad);
+    if (r.tableSize % 8 === 0) return { ...r, valuePad };
+  }
+  throw new Error('signature: no aligned layout');
+
+  function build(vLen: number) {
   // extra certificate, from the inside out
-  const extLen = PAYLOAD_OID.length + sizeOf(0x04, valueLen);
+  const extLen = PAYLOAD_OID.length + sizeOf(0x04, vLen);
   const extsLen = sizeOf(0x30, extLen);
   const a3Len = sizeOf(0x30, extsLen);
   const tbsLen = VERSION_V3.length + TBS_V1.length + sizeOf(0xa3, a3Len);
@@ -97,10 +108,7 @@ export function carrierLayout(table: Uint8Array, valueLen: number): CarrierLayou
   const sdLen = pre.length + sizeOf(0xa0, certsLen) + post.length;
   const exLen = sizeOf(0x30, sdLen);
   const ciLen = SIGNED_DATA_OID.length + sizeOf(0xa0, exLen);
-  const derTotal = sizeOf(0x30, ciLen);
-  const raw = 8 + derTotal;
-  const pad = (8 - (raw % 8)) % 8;
-  const tableSize = raw + pad;
+  const tableSize = 8 + sizeOf(0x30, ciLen);
 
   const win = new Uint8Array(8);
   new DataView(win.buffer).setUint32(0, tableSize, true);
@@ -110,9 +118,10 @@ export function carrierLayout(table: Uint8Array, valueLen: number): CarrierLayou
     header(0x30, ciLen), SIGNED_DATA_OID, header(0xa0, exLen), header(0x30, sdLen), pre,
     header(0xa0, certsLen), oldCerts,
     header(0x30, certLen), header(0x30, tbsLen), VERSION_V3, TBS_V1,
-    header(0xa3, a3Len), header(0x30, extsLen), header(0x30, extLen), PAYLOAD_OID, header(0x04, valueLen),
+    header(0xa3, a3Len), header(0x30, extsLen), header(0x30, extLen), PAYLOAD_OID, header(0x04, vLen),
   );
-  const tail = cat(CERT_TAIL, post, new Uint8Array(pad));
-  if (head.length + valueLen + tail.length !== tableSize) throw new Error('signature: layout size mismatch');
+  const tail = cat(CERT_TAIL, post);
+  if (head.length + vLen + tail.length !== tableSize) throw new Error('signature: layout size mismatch');
   return { head, tail, tableSize };
+  }
 }

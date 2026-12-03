@@ -251,8 +251,7 @@ describe('signed stub keeps its Authenticode signature (D9)', () => {
     const p7 = out.subarray(head + 8);
     expect(p7[0]).toBe(0x30); expect(p7[1]).toBe(0x84 - 1); // 3 byte long form for this size
     const derLen = 2 + 3 + ((p7[2] << 16) | (p7[3] << 8) | p7[4]);
-    expect(8 + derLen <= table && table - (8 + derLen) < 8).toBe(true);
-    expect(p7.subarray(derLen).every((x) => x === 0)).toBe(true);
+    expect(8 + derLen).toBe(table);                 // nothing after the DER (MS13-098)
     // The signer certificate and signer infos are carried over byte for byte.
     expect(Buffer.from(p7).includes(Buffer.from(signerCert))).toBe(true);
     expect(Buffer.from(p7).includes(Buffer.from(signerInfos))).toBe(true);

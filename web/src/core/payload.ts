@@ -160,6 +160,7 @@ export async function writeEmbeddedScr(p: PackageInput, sink: ByteSink, opt: Run
     const zipStart = out.count;
     await writePayloadZip(p, out, opt, progress ? tick : undefined);
     if (out.count - zipStart !== zipLen) throw new Error('payload size changed while writing');
+    if (lay.valuePad) await out.write(new Uint8Array(lay.valuePad));
     await out.write(lay.tail);
     return out.count;
   };
