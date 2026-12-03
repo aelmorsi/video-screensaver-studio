@@ -9,6 +9,7 @@ permissions:
 jobs:
   player:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,7 +38,8 @@ jobs:
       - name: Self test finds the embedded payload
         shell: pwsh
         run: |
-          $p = Start-Process tests/out/Sample.scr -ArgumentList '/selftest', "$PWD\selftest.json" -Wait -PassThru
+          $p = Start-Process tests/out/Sample.scr -ArgumentList '/selftest', "$PWD\selftest.json" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'selftest did not exit in 60 s' }
           $r = Get-Content selftest.json -Raw | ConvertFrom-Json
           $r | ConvertTo-Json -Depth 5
           if ($r.source -ne 'embedded payload') { throw "payload not found: $($r.error)" }

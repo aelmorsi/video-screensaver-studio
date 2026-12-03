@@ -615,6 +615,7 @@ static int selfTest() {
 
 // ---------------------------------------------------------------- entry
 static void parseArgs() {
+    bool explicitMode = false;
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
@@ -623,10 +624,13 @@ static void parseArgs() {
         auto colon = k.find(L':'); if (colon != std::wstring::npos) { v = k.substr(colon + 1); k = k.substr(0, colon); }
         for (auto& ch : k) ch = (wchar_t)towlower(ch);
         if (v.empty() && i + 1 < argc && argv[i + 1][0] != L'/' && argv[i + 1][0] != L'-') v = argv[++i];
-        if (k == L"s") g.mode = App::Mode::Screen;
+        // /s never overrides an explicit /p, /c or /selftest (the .scr shell verb appends /S).
+        if (k == L"s") { if (!explicitMode) g.mode = App::Mode::Screen; }
         else if (k == L"p" || k == L"l") { g.mode = App::Mode::Preview; g.parent = (HWND)(UINT_PTR)_wcstoui64(v.c_str(), nullptr, 10); }
         else if (k == L"c") { g.mode = App::Mode::Config; g.parent = v.empty() ? GetForegroundWindow() : (HWND)(UINT_PTR)_wcstoui64(v.c_str(), nullptr, 10); }
         else if (k == L"selftest") { g.mode = App::Mode::SelfTest; g.selfTestOut = v; }
+        else continue;
+        if (k != L"s") explicitMode = true;
     }
     // Windows starts a screensaver with no arguments when you double click it in Explorer: that is
     // the documented "configure" case, but users expect it to run, so treat it as /s.
