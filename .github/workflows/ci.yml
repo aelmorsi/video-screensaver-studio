@@ -47,6 +47,14 @@ jobs:
       - name: Signature survives the embedded payload
         shell: pwsh
         run: |
+          foreach ($f in 'build/SignedStub.scr', 'tests/out/SampleSigned.scr') {
+            $d = Get-AuthenticodeSignature $f
+            "$f : $($d.Status) | $($d.StatusMessage)"
+          }
+          foreach ($k in 'HKLM:\Software\Microsoft\Cryptography\Wintrust\Config', 'HKLM:\Software\Wow6432Node\Microsoft\Cryptography\Wintrust\Config') {
+            "$k EnableCertPaddingCheck = $((Get-ItemProperty $k -ErrorAction SilentlyContinue).EnableCertPaddingCheck)"
+          }
+          [Environment]::OSVersion.VersionString
           $s = Get-AuthenticodeSignature tests/out/SampleSigned.scr
           "SampleSigned.scr: $((Get-Item tests/out/SampleSigned.scr).Length) bytes, $($s.Status), $($s.SignerCertificate.Subject)"
           if ($s.Status -ne 'Valid') { throw "signature broken by payload: $($s.Status) $($s.StatusMessage)" }
