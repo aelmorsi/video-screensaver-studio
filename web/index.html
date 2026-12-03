@@ -2,12 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>vt</title>
+    <title>Video Screensaver Studio — build a Windows .scr and Intune package in your browser</title>
+    <meta name="description" content="Tool to turn images and videos into a Windows screensaver (.scr) and a ready-to-deploy Microsoft Intune .intunewin package. Runs entirely in your browser, nothing is uploaded." />
+    <link rel="canonical" href="https://www.abdallaelmorsi.net/tools/video-screensaver/" />
+    <meta property="og:title" content="Video Screensaver Studio" />
+    <meta property="og:description" content="Turn images and videos into a Windows screensaver and an Intune package, in your browser." />
+    <meta property="og:type" content="website" />
   </head>
   <body>
+    <!-- Site header, identical to the other /tools/ pages so the nav is consistent and always present. -->
+    <header class="site-header"><div class="container"><a class="brand" href="https://www.abdallaelmorsi.net/"><span class="brand-mark" aria-hidden="true">AE</span><span class="brand-name">Abdalla <b>Elmorsi</b></span></a><nav aria-label="Main" id="main-nav"><a href="https://www.abdallaelmorsi.net/" data-nav="home">Home</a><a href="https://www.abdallaelmorsi.net/knowledge-base/" data-nav="articles">Articles</a><a class="active" aria-current="page" href="/tools/it/" data-nav="it">IT Tools</a><a href="/tools/" data-nav="tools">Tools</a><a href="https://www.abdallaelmorsi.net/about-me/" data-nav="about">About Me</a></nav><div class="head-actions"><button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="main-nav" onclick="var o=this.closest('.site-header').classList.toggle('nav-open');this.setAttribute('aria-expanded',o)"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div></div></header>
+
     <div id="root"></div>
+
+    <footer class="site-footer"><div class="container"><p>Open source. <a href="https://github.com/aelmorsi/video-screensaver-studio" rel="noopener">Source on GitHub</a>. No account, no upload, no tracking. Part of <a href="https://www.abdallaelmorsi.net/">abdallaelmorsi.net</a>.</p></div></footer>
+
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

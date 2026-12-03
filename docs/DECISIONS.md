@@ -43,3 +43,20 @@ maxihafer/content-prep (packager, application_info.go):
   (version 20, flags 0x8). .NET ZipArchive reads both. Open issue #1: write sizes and CRC in the local
   headers (sizes are known after pass 1; CRC via crc32_combine of the MAC and the IV+ciphertext CRC) so
   readers that only parse local headers, possibly the Intune portal upload, see the same layout.
+
+## D5 Single-file .scr is the default download (2026-12-03)
+The owner tested the ZIP output and expected one .scr with everything inside. Until the stub is
+signed through SignPath there is no signature to protect, so the web UI now offers the embedded
+single-file .scr (SPEC 3.6) as the main button. The ZIP sidecar stays as "Folder version". Once a
+signed stub ships, revisit: the single file then carries a broken signature unless re-signed.
+Downloaded files always carry Mark of the Web; the UI explains SmartScreen "Run anyway" and Unblock.
+
+## D6 Player rendering details (2026-12-03)
+- D2D bitmaps drawn on a D2D device context per flip-model swap chain; one D3D11 device shared.
+  Hardware device first, WARP fallback (VMs and RDP sessions without a GPU).
+- One IMFMediaEngine (frame server mode) feeds a single BGRA texture that every window draws,
+  so replicate mode is in sync by construction.
+- Windows Server has no Media Foundation by default: install the Server-Media-Foundation
+  feature there, otherwise videos are skipped and logged. Windows 10/11 have it.
+- The .scr shell verb is `"%1" /S` and drops extra arguments, so /selftest must be started with
+  CreateProcess (not ShellExecute). /S never overrides an explicit /p, /c or /selftest.
