@@ -6,7 +6,29 @@ import { findSignature } from '../web/src/core/payload';
 const [stubPath, outDir] = process.argv.slice(2);
 const stub = new Uint8Array(readFileSync(stubPath));
 const sig = findSignature(stub)!;
-for (const n of [0, 16, 1000, 4000, 16000, 32000, 65000, 70000, 200000, 1_000_000]) {
+const variants: [string, Buffer][] = [
+  ['zeros', Buffer.alloc(60000)],
+  ['random', Buffer.from(Array.from({ length: 60000 }, () => Math.floor(Math.random() * 256)))],
+  ['magic', Buffer.concat([Buffer.from('VSSPAYLD'), Buffer.alloc(60000, 0x41)])],
+  ['pk0304', Buffer.concat([Buffer.alloc(100, 0x41), Buffer.from('PK\x03\x04', 'latin1'), Buffer.alloc(60000, 0x41)])],
+  ['pk0506', Buffer.concat([Buffer.alloc(60000, 0x41), Buffer.from('PK\x05\x06', 'latin1'), Buffer.alloc(18)])],
+  ['mz', Buffer.concat([Buffer.alloc(100, 0x41), Buffer.from('MZ'), Buffer.alloc(60000, 0x41)])],
+  ['der30', Buffer.concat([Buffer.from([0x30, 0x82, 0x01, 0x00]), Buffer.alloc(60000, 0x41)])],
+];
+if (process.argv[4]) {
+  const real = readFileSync(process.argv[4]);
+  const at = real.indexOf('VSSPAYLD', sig.certOffset, 'latin1');
+  const len = Number(real.readBigUInt64LE(at + 24));
+  variants.push(['realvalue', real.subarray(at, at + 32 + len)]);
+  variants.push(['realzip', real.subarray(at + 32, at + 32 + len)]);
+}
+for (const [name, v] of variants) {
+  const lay = carrierLayout(stub.subarray(sig.certOffset), v.length);
+  const pe = stub.slice(0, sig.certOffset);
+  new DataView(pe.buffer).setUint32(sig.dirOffset + 4, lay.tableSize, true);
+  writeFileSync(`${outDir}/c-${name}.scr`, Buffer.concat([pe, lay.head, v, Buffer.alloc(lay.valuePad), lay.tail]));
+}
+for (const n of [0, 1000, 70000]) {
   const lay = carrierLayout(stub.subarray(sig.certOffset), n);
   const pe = stub.slice(0, sig.certOffset);
   new DataView(pe.buffer).setUint32(sig.dirOffset + 4, lay.tableSize, true);
