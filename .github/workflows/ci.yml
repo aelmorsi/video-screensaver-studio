@@ -44,6 +44,16 @@ jobs:
           npm ci
           npx vitest run
           npx tsx ../tests/make-sample.mts ../build/Release/VideoSaverStub.scr --small --signed ../build/SignedStub.scr --big 300
+      - name: Diagnostic, carrier sizes
+        shell: pwsh
+        working-directory: web
+        run: |
+          New-Item -ItemType Directory ../build/var | Out-Null
+          npx tsx ../tests/sig-variants.mts ../build/SignedStub.scr ../build/var
+          Get-ChildItem ../build/var | Sort-Object { [int]($_.BaseName -replace 'var-','') } | ForEach-Object {
+            $s = Get-AuthenticodeSignature $_.FullName
+            "{0,-16} {1}" -f $_.Name, $s.Status
+          }
       - name: Signature survives the embedded payload
         shell: pwsh
         run: |
