@@ -49,8 +49,8 @@ jobs:
         working-directory: web
         run: |
           New-Item -ItemType Directory ../build/var | Out-Null
-          npx tsx ../tests/sig-variants.mts ../build/SignedStub.scr ../build/var
-          Get-ChildItem ../build/var | Sort-Object { [int]($_.BaseName -replace 'var-','') } | ForEach-Object {
+          npx tsx ../tests/sig-variants.mts ../build/SignedStub.scr ../build/var ../tests/out/SampleSigned.scr
+          Get-ChildItem ../build/var | Sort-Object Name | ForEach-Object {
             $s = Get-AuthenticodeSignature $_.FullName
             "{0,-16} {1}" -f $_.Name, $s.Status
           }

@@ -13,3 +13,14 @@ for (const n of [0, 16, 1000, 4000, 16000, 32000, 65000, 70000, 200000, 1_000_00
   const f = Buffer.concat([pe, lay.head, Buffer.alloc(n + lay.valuePad, 0x41), lay.tail]);
   writeFileSync(`${outDir}/var-${n}.scr`, f);
 }
+
+// Same real sample with the PE checksum restored to the stub's value, and zeroed.
+const sample = process.argv[4];
+if (sample) {
+  const s = Buffer.from(readFileSync(sample));
+  writeFileSync(`${outDir}/real-ours.scr`, s);
+  s.writeUInt32LE(new DataView(stub.buffer).getUint32(sig.checksumOffset, true), sig.checksumOffset);
+  writeFileSync(`${outDir}/real-stubck.scr`, s);
+  s.writeUInt32LE(0, sig.checksumOffset);
+  writeFileSync(`${outDir}/real-zerock.scr`, s);
+}
