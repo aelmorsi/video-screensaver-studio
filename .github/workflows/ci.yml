@@ -19,7 +19,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Build player (Release x64)
         run: |
-          cmake -S player -B build -A x64 -DVSS_VERSION=0.1.${{ github.run_number }}
+          cmake -S player -B build -A x64 "-DVSS_VERSION=0.1.${{ github.run_number }}"
           cmake --build build --config Release
       - name: Binary size
         shell: pwsh
