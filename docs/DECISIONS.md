@@ -102,6 +102,11 @@ pass. So the signed layout uses trailer version 2: the zip bytes are XORed with 
 (i*167+0x5A) & 0xFF (i = offset within the zip). FileReader in the player undoes it for every read
 in the payload range. This hides the structure from that check; it is not encryption. Unsigned
 stubs keep version 1 (plain zip after the stub).
+Third finding (CI, random carrier values): Windows caps the certificate table at 64 MiB. 63 MiB
+Valid, 65 MiB "malformed", 127 MiB and above HashMismatch. The writer keeps a signed layout only up
+to a 63 MiB table (about 62 MB of media, SIGNED_MEDIA_LIMIT). Above that it removes the
+certificate table and writes the plain version 1 layout, so the file is cleanly unsigned rather
+than carrying a broken signature, and the app warns before export.
 Verified: vitest on a structurally valid PKCS#7 (digest-covered bytes identical, exact DER),
 osslsigncode 2.8 verify ok with identical digest, OpenSSL lists the carrier as a valid v3
 certificate, player_tests read the payload. CI signs the stub with a throwaway certificate trusted

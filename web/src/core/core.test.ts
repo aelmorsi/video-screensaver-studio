@@ -272,6 +272,21 @@ describe('signed stub keeps its Authenticode signature (D9)', () => {
     expect(derLength(0x10000)).toEqual([0x83, 1, 0, 0]);
     expect(derLength(300_000_000)).toEqual([0x84, 0x11, 0xe1, 0xa3, 0x00]);
   });
+  it('over the 64 MiB Windows cap the signature is removed cleanly', async () => {
+    const { f: stub, dir, head } = fakeSignedPe();
+    const big = new Uint8Array(64 * 1024 * 1024);
+    const p = { ...sampleInput(), stub: bytesSource(stub) };
+    p.media = [{ path: 'media/001.jpg', src: bytesSource(new Uint8Array(10)) }, { path: 'media/intro.mp4', src: bytesSource(big) }];
+    const sink = new MemorySink();
+    await writeEmbeddedScr(p, sink);
+    const out = sink.bytes();
+    const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    expect(dv.getUint32(dir, true)).toBe(0);
+    expect(dv.getUint32(dir + 4, true)).toBe(0);
+    const t = parseTrailer(out.subarray(out.length - TRAILER_SIZE))!;
+    expect(t.version).toBe(1);
+    expect(t.offset).toBe(head); // zip starts where the certificate table was
+  });
   it('unsigned stubs are left as before', () => {
     expect(findSignature(sampleInputStub())).toBeNull();
   });

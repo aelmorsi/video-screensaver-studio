@@ -46,6 +46,16 @@ function totalBytes(p: PackageInput) {
  */
 export const maskByte = (i: number) => (i * 167 + 0x5a) & 0xff;
 
+/**
+ * Largest certificate table Windows accepted in CI (Windows build 26100): 63 MiB was Valid,
+ * 65 MiB malformed, 127 MiB and more HashMismatch, so there is a 64 MiB cap. Above this the writer
+ * removes the signature and writes a plain unsigned file instead (a broken signature looks worse
+ * to antivirus engines than none).
+ */
+export const MAX_SIGNED_TABLE = 63 * 1024 * 1024;
+/** Media budget that keeps a signed .scr signed (table minus certificates and zip overhead). */
+export const SIGNED_MEDIA_LIMIT = 62 * 1024 * 1024;
+
 class MaskSink implements ByteSink {
   private pos = 0;
   private inner: ByteSink;
@@ -163,6 +173,21 @@ export async function writeEmbeddedScr(p: PackageInput, sink: ByteSink, opt: Run
   await writePayloadZip(p, counter, opt, undefined, true);
   const zipLen = counter.count;
   const lay = carrierLayout(stubAll.subarray(sig.certOffset), TRAILER_SIZE + zipLen);
+  if (lay.tableSize > MAX_SIGNED_TABLE) {
+    // Too large to stay signed: drop the certificate table, then the plain (version 1) layout.
+    const bare = stubAll.slice(0, sig.certOffset);
+    const bv = new DataView(bare.buffer);
+    bv.setUint32(sig.dirOffset, 0, true); bv.setUint32(sig.dirOffset + 4, 0, true);
+    bv.setUint32(sig.checksumOffset, 0, true);
+    const out = new CountingSink(sink);
+    checkCancel(opt.signal);
+    await out.write(bare);
+    tick(stubAll.length);
+    const payloadOffset = out.count;
+    await writePayloadZip(p, out, opt, tick);
+    await out.write(buildTrailer(payloadOffset, out.count - payloadOffset));
+    return out.count;
+  }
   const pe = stubAll.slice(0, sig.certOffset);
   const dv = new DataView(pe.buffer);
   dv.setUint32(sig.dirOffset + 4, lay.tableSize, true);

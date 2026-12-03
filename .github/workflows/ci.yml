@@ -43,25 +43,16 @@ jobs:
         run: |
           npm ci
           npx vitest run
-          npx tsx ../tests/make-sample.mts ../build/Release/VideoSaverStub.scr --small --signed ../build/SignedStub.scr --big 300
-      - name: Diagnostic, carrier size limit
-        shell: pwsh
-        working-directory: web
-        run: |
-          New-Item -ItemType Directory ../build/var | Out-Null
-          npx tsx ../tests/sig-variants.mts ../build/SignedStub.scr ../build/var 4 15.9 16.1 31 33 63 65 127 129 200
-          Get-ChildItem ../build/var | Sort-Object Name | ForEach-Object {
-            $s = Get-AuthenticodeSignature $_.FullName
-            "{0,-20} {1}" -f $_.Name, $s.Status
-            Remove-Item $_.FullName
-          }
+          npx tsx ../tests/make-sample.mts ../build/Release/VideoSaverStub.scr --small --signed ../build/SignedStub.scr --big 100
       - name: Signature survives the embedded payload
         shell: pwsh
         run: |
-          foreach ($f in 'build/SignedStub.scr', 'tests/out/SampleSigned.scr', 'tests/out/SampleSignedBig.scr') {
+          # Over the 64 MiB certificate table cap the writer must drop the signature cleanly.
+          $expect = @{ 'build/SignedStub.scr' = 'Valid'; 'tests/out/SampleSigned.scr' = 'Valid'; 'tests/out/SampleSignedBig.scr' = 'NotSigned' }
+          foreach ($f in $expect.Keys) {
             $t = Measure-Command { $s = Get-AuthenticodeSignature $f }
             "{0}: {1:N1} MB, {2} ({3}), {4:N1} s" -f $f, ((Get-Item $f).Length / 1MB), $s.Status, $s.StatusMessage, $t.TotalSeconds
-            if ($s.Status -ne 'Valid') { throw "$f signature not valid: $($s.Status) $($s.StatusMessage)" }
+            if ("$($s.Status)" -ne $expect[$f]) { throw "$f expected $($expect[$f]), got $($s.Status) $($s.StatusMessage)" }
           }
           Remove-Item tests/out/SampleSignedBig.scr
       - name: Player unit tests

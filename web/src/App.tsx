@@ -5,7 +5,7 @@ import {
 } from './core/config';
 import { placeItem } from './core/previewMath';
 import { type PackageInput, type MediaFile } from './core/payload';
-import { writeSidecarZip, writeEmbeddedScr } from './core/payload';
+import { writeSidecarZip, writeEmbeddedScr, findSignature, SIGNED_MEDIA_LIMIT } from './core/payload';
 import { writeIntuneWin } from './core/intunewin';
 import { type InstallOptions, installCmd, INSTALL_FILE, intuneValues, STUB_NAME } from './core/scripts';
 import { type Source } from './core/stream';
@@ -28,7 +28,7 @@ function App() {
   const [config, setConfig] = useState<ScreensaverConfig>(() => ({ ...defaultConfig(), name: 'ScreenSaver-v1' }));
   const [opts, setOpts] = useState<InstallOptions>({ timeoutSec: 300, passwordOnResume: true });
   const [sel, setSel] = useState(0);
-  const [stub, setStub] = useState<{ src: Source; name: string; placeholder: boolean } | null>(null);
+  const [stub, setStub] = useState<{ src: Source; name: string; placeholder: boolean; signed: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -43,11 +43,13 @@ function App() {
       if (!r.ok) return;
       const blob = await r.blob();
       const placeholder = r.headers.get('x-stub-placeholder') !== null || blob.size < 20_000;
-      setStub({ src: blob as unknown as Source, name: STUB_NAME, placeholder });
+      const signed = findSignature(new Uint8Array(await blob.arrayBuffer())) !== null;
+      setStub({ src: blob as unknown as Source, name: STUB_NAME, placeholder, signed });
     }).catch(() => {});
   }, []);
 
   const validation = useMemo(() => validateConfig(config), [config]);
+  const mediaBytes = config.items.reduce((n, it) => n + (files.current.get(it.file)?.file.size ?? 0), 0);
   const canExport = config.items.length > 0 && stub != null && !stub.placeholder && validation.errors.length === 0;
 
   const addMedia = useCallback((incoming: File[]) => {
@@ -236,6 +238,9 @@ function App() {
               {showScripts ? 'Hide' : 'Show'} install script &amp; Intune values
             </button>
           </div>
+          {stub?.signed && mediaBytes > SIGNED_MEDIA_LIMIT && (
+            <p className="err">Your media is {(mediaBytes / 1048576).toFixed(0)} MB. Windows keeps a code signature only with up to about {SIGNED_MEDIA_LIMIT / 1048576} MB inside, so this .scr will be unsigned. Shorten or compress the video to keep it signed.</p>
+          )}
           {stub?.placeholder && <p className="err">The screensaver player could not be loaded, so export is disabled. Reload the page.</p>}
           <p className="stubline">The .scr holds the player and all your media in one file. Windows marks files downloaded from the internet: if SmartScreen shows "Windows protected your PC", choose More info, then Run anyway, or right-click the file, Properties, tick Unblock. To install it, right-click the .scr and choose Install.</p>
           {busy && <div className="bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>}
