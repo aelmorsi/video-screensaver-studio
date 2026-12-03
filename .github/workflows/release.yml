@@ -1,8 +1,54 @@
 name: release
 on:
-  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
 jobs:
-  placeholder:
-    runs-on: ubuntu-latest
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 25
     steps:
-      - run: echo "filled in Phase 5"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Version from tag
+        shell: pwsh
+        run: |
+          $v = '${{ github.ref_name }}'.TrimStart('v')
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "tag must be vMAJOR.MINOR.PATCH, got ${{ github.ref_name }}" }
+          "VSS_VERSION=$v" >> $env:GITHUB_ENV
+      - name: Build player (Release x64)
+        run: |
+          cmake -S player -B build -A x64 "-DVSS_VERSION=${{ env.VSS_VERSION }}"
+          cmake --build build --config Release
+      - name: Tests
+        working-directory: web
+        run: |
+          npm ci
+          npx vitest run
+          npx tsx ../tests/make-sample.mts ../build/Release/VideoSaverStub.scr --small
+          ..\build\Release\player_tests.exe ..\tests\golden\preview-math.json ..\tests\out
+      # Code signing (SignPath Foundation) is added here once the project is approved:
+      # upload build/Release/VideoSaverStub.scr as an artifact, submit a signing request, replace it.
+      - name: Web bundle
+        working-directory: web
+        run: npm run build
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist-release | Out-Null
+          Copy-Item build/Release/VideoSaverStub.scr dist-release/
+          Copy-Item build/Release/VideoSaverStub.scr web/dist/VideoSaverStub.scr -Force
+          Compress-Archive -Path web/dist/* -DestinationPath "dist-release/ScreensaverMaker-web-$env:VSS_VERSION.zip"
+          Get-ChildItem dist-release | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content dist-release/SHA256SUMS.txt
+          Get-Content dist-release/SHA256SUMS.txt
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create '${{ github.ref_name }}' (Get-ChildItem dist-release).FullName --title "Screensaver Maker ${{ env.VSS_VERSION }}" --notes-file docs/release-notes.md --prerelease
