@@ -106,6 +106,8 @@ int main(int argc, char** argv) {
     if (std::filesystem::exists(sample)) {
         checkPayload(sample, "unsigned");
         checkPayload(makeSigned(sample, dir / "Sample-signed.scr"), "signed");
+        // Real signed stub with the payload inside the certificate table (CI step, D9).
+        if (std::filesystem::exists(dir / "SampleSigned.scr")) checkPayload(dir / "SampleSigned.scr", "signed, payload in cert table");
         // A file with no payload must be rejected cleanly.
         std::filesystem::path plain = dir / "plain.bin";
         { std::ofstream o(plain, std::ios::binary); o << std::string(4096, 'x'); }

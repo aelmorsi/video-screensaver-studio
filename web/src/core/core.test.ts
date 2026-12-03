@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 import { defaultConfig, validateConfig, type ScreensaverConfig } from './config';
 import { placeItem } from './previewMath';
 import { CbcEncryptStream, MemorySink, bytesSource, concat } from './stream';
-import { writeEmbeddedScr, writeSidecarZip, parseTrailer, TRAILER_SIZE, type PackageInput } from './payload';
+import { writeEmbeddedScr, writeSidecarZip, parseTrailer, findSignature, TRAILER_SIZE, type PackageInput } from './payload';
 import { writeIntuneWin, writePackageFolderZip } from './intunewin';
 import { installCmd, intuneValues, uninstallCommand } from './scripts';
 
@@ -199,3 +199,52 @@ describe('publish script', async () => {
     expect(publishFileName(c)).toBe('Publish-Lobby.ps1');
   });
 });
+
+/** Minimal PE32+ whose security directory points at one WIN_CERTIFICATE at EOF. */
+function fakeSignedPe(certLen = 1200) {
+  const head = 0x400, pe = 0x80;
+  const f = new Uint8Array(head + certLen);
+  const dv = new DataView(f.buffer);
+  f[0] = 0x4d; f[1] = 0x5a; dv.setUint32(0x3c, pe, true);
+  dv.setUint32(pe, 0x00004550, true); dv.setUint16(pe + 24, 0x20b, true);
+  const dir = pe + 24 + 112 + 32;
+  dv.setUint32(dir, head, true); dv.setUint32(dir + 4, certLen, true);
+  dv.setUint32(head, certLen, true); dv.setUint16(head + 4, 0x0200, true); dv.setUint16(head + 6, 0x0002, true);
+  f.set(randomBytes(certLen - 8), head + 8);
+  return { f, dir, head, certLen };
+}
+
+describe('signed stub keeps its Authenticode signature (D9)', () => {
+  it('puts the payload inside the certificate table and grows both size fields', async () => {
+    const { f: stub, dir, head, certLen } = fakeSignedPe();
+    expect(findSignature(stub)).toMatchObject({ dirOffset: dir, certOffset: head, certSize: certLen });
+    const p = { ...sampleInput(), stub: bytesSource(stub) };
+    const sink = new MemorySink();
+    const size = await writeEmbeddedScr(p, sink);
+    const out = sink.bytes();
+    expect(out.length).toBe(size);
+    const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    const newCert = dv.getUint32(dir + 4, true);
+    expect(head + newCert).toBe(out.length);            // table still ends at EOF
+    expect(dv.getUint32(head, true)).toBe(newCert);     // dwLength matches the directory
+    expect(newCert % 8).toBe(0);                        // 8 byte aligned
+    // Everything the Authenticode hash covers is unchanged: all bytes before the cert table
+    // except the 4 byte size field of the security directory (checksum untouched too).
+    const a = Buffer.from(stub.subarray(0, head)), b = Buffer.from(out.subarray(0, head));
+    a.writeUInt32LE(0, dir + 4); b.writeUInt32LE(0, dir + 4);
+    a.writeUInt32LE(0, 0x80 + 24 + 64); b.writeUInt32LE(0, 0x80 + 24 + 64); // checksum, also outside the hash
+    expect(a.equals(b)).toBe(true);
+    // The original PKCS#7 bytes follow the (updated) WIN_CERTIFICATE header unchanged.
+    expect(Buffer.from(out.subarray(head + 4, head + certLen)).equals(Buffer.from(stub.subarray(head + 4)))).toBe(true);
+    // The trailer is at EOF and the payload unzips.
+    const t = parseTrailer(out.subarray(out.length - TRAILER_SIZE))!;
+    expect(t.offset).toBe(head + certLen);
+    const files = unzipSync(out.subarray(t.offset, t.offset + t.length));
+    expect(Object.keys(files).sort()).toEqual(['config.json', 'media/001.jpg', 'media/intro.mp4']);
+  });
+  it('unsigned stubs are left as before', () => {
+    expect(findSignature(sampleInputStub())).toBeNull();
+  });
+});
+
+function sampleInputStub() { const s = new Uint8Array(4096); s[0] = 0x4d; s[1] = 0x5a; return s; }

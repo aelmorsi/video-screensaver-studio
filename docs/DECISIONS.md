@@ -78,3 +78,21 @@ SAS renewal after 7 min), commit with the Detection.xml encryption info, committ
 optional supersedence (replace) and Required assignment. No app registration and no secrets.
 -ValidateOnly reads and checks the package without signing in. Verified on Windows PowerShell 5.1
 (parse + ValidateOnly). The Graph upload path is unverified until the lab tenant has Intune.
+
+## D9 Signed player keeps its signature in the single-file .scr (2026-12-03)
+Problem: an unsigned, never-seen .scr is quarantined by reputation engines (owner hit McAfee
+`ti!<hash>` on a second PC). Code signing (SignPath Foundation) fixes the publisher side, but
+appending the payload after a signed PE would break the signature.
+Method (the Omaha / Chrome "tagged installer" technique): when the stub has a certificate table at
+EOF, writeEmbeddedScr writes the STORE zip, 0-7 zero bytes of 8-byte alignment and the 32-byte
+trailer inside the WIN_CERTIFICATE after the PKCS#7 blob, and grows the two size fields
+(security directory Size, WIN_CERTIFICATE.dwLength). The Authenticode digest excludes the checksum,
+the security directory entry and the certificate table, so the signed bytes are untouched. The PE
+checksum is recomputed (it is outside the digest too) so the header stays consistent.
+The player needs no change: the trailer is at EOF.
+Verified: vitest (all hashed bytes identical), osslsigncode 2.8 verify ok with identical digest and
+valid checksum, player_tests parse the payload; CI signs the stub with a throwaway cert trusted on
+the runner and requires Get-AuthenticodeSignature = Valid plus a passing /selftest.
+Limit: machines that opt in to EnableCertPaddingCheck (MS13-098 hardening, off by default) reject
+extra data in the certificate table. For those, the sidecar layout (untouched stub + .content
+folder) remains supported by the player.

@@ -1,6 +1,7 @@
 // Writes test outputs from the TS writers for the cross tests:
 //   tests/out/sample.intunewin, tests/out/sample-folder.zip, tests/out/Sample.scr (embedded),
 //   tests/out/sample-sidecar.zip, tests/out/expected.json (sha256 of every source file)
+// --signed <stub> also writes tests/out/SampleSigned.scr from an Authenticode signed stub (D9).
 // Usage: npx tsx ../tests/make-sample.mts [stubPath|-] [--small]   (run from /web)
 import { mkdirSync, readFileSync, createWriteStream, writeFileSync, existsSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -55,4 +56,13 @@ for (const [name, fn] of [
   await fn(s);
   await s.close();
   console.log('wrote', name);
+}
+
+const si = process.argv.indexOf('--signed');
+if (si > 0) {
+  const signed = { ...input, stub: bytesSource(new Uint8Array(readFileSync(process.argv[si + 1]))) };
+  const s = fileSink('SampleSigned.scr');
+  await writeEmbeddedScr(signed, s);
+  await s.close();
+  console.log('wrote SampleSigned.scr');
 }

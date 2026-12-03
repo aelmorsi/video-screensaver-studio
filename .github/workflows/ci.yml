@@ -27,29 +27,49 @@ jobs:
           $f = Get-Item build/Release/VideoSaverStub.scr
           "VideoSaverStub.scr: $([math]::Round($f.Length/1KB)) KB"
           if ($f.Length -ge 1MB) { throw "stub is over 1 MB" }
+      - name: Sign a copy of the stub with a throwaway certificate
+        shell: pwsh
+        run: |
+          # Test only: a self-signed cert trusted on this runner, so WinVerifyTrust gives a real verdict.
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Screensaver Maker CI TEST' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
+          Export-Certificate -Cert $c -FilePath ci-test.cer | Out-Null
+          Import-Certificate -FilePath ci-test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath ci-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          Copy-Item build/Release/VideoSaverStub.scr build/SignedStub.scr
+          $r = Set-AuthenticodeSignature -FilePath build/SignedStub.scr -Certificate $c -HashAlgorithm SHA256
+          if ($r.Status -ne 'Valid') { throw "signing failed: $($r.Status) $($r.StatusMessage)" }
       - name: Web tests and sample outputs
         working-directory: web
         run: |
           npm ci
           npx vitest run
-          npx tsx ../tests/make-sample.mts ../build/Release/VideoSaverStub.scr --small
-      - name: Player unit tests
-        run: build/Release/player_tests.exe tests/golden/preview-math.json tests/out
-      - name: Self test finds the embedded payload
+          npx tsx ../tests/make-sample.mts ../build/Release/VideoSaverStub.scr --small --signed ../build/SignedStub.scr
+      - name: Signature survives the embedded payload
         shell: pwsh
         run: |
-          # CreateProcess directly: the .scr shell verb would drop our arguments and add /S.
-          $si = [Diagnostics.ProcessStartInfo]::new("$PWD\tests\out\Sample.scr", "/selftest `"$PWD\selftest.json`"")
-          $si.UseShellExecute = $false
-          $p = [Diagnostics.Process]::Start($si)
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'selftest did not exit in 60 s' }
-          "exit code $($p.ExitCode)"
-          if ($p.ExitCode -notin 0,1) { throw "player crashed: exit code $($p.ExitCode)" }
-          $r = Get-Content selftest.json -Raw | ConvertFrom-Json
-          $r | ConvertTo-Json -Depth 5
-          if ($r.source -ne 'embedded payload') { throw "payload not found: $($r.error)" }
-          if ($r.items.Count -lt 1) { throw 'no items' }
-          if ($r.version -notlike '0.1.*') { throw "version resource wrong: $($r.version)" }
+          $s = Get-AuthenticodeSignature tests/out/SampleSigned.scr
+          "SampleSigned.scr: $((Get-Item tests/out/SampleSigned.scr).Length) bytes, $($s.Status), $($s.SignerCertificate.Subject)"
+          if ($s.Status -ne 'Valid') { throw "signature broken by payload: $($s.Status) $($s.StatusMessage)" }
+      - name: Player unit tests
+        run: build/Release/player_tests.exe tests/golden/preview-math.json tests/out
+      - name: Self test finds the embedded payload (unsigned and signed)
+        shell: pwsh
+        run: |
+          foreach ($n in 'Sample.scr', 'SampleSigned.scr') {
+            # CreateProcess directly: the .scr shell verb would drop our arguments and add /S.
+            $json = "$PWD\selftest-$n.json"
+            $si = [Diagnostics.ProcessStartInfo]::new("$PWD\tests\out\$n", "/selftest `"$json`"")
+            $si.UseShellExecute = $false
+            $p = [Diagnostics.Process]::Start($si)
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$n selftest did not exit in 60 s" }
+            "$n exit code $($p.ExitCode)"
+            if ($p.ExitCode -notin 0,1) { throw "$n player crashed: exit code $($p.ExitCode)" }
+            $r = Get-Content $json -Raw | ConvertFrom-Json
+            $r | ConvertTo-Json -Depth 5
+            if ($r.source -ne 'embedded payload') { throw "$n payload not found: $($r.error)" }
+            if ($r.items.Count -lt 1) { throw "$n no items" }
+            if ($r.version -notlike '0.1.*') { throw "$n version resource wrong: $($r.version)" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: VideoSaverStub

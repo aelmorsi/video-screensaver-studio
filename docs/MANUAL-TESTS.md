@@ -18,3 +18,10 @@
   install, uninstall, detection and return codes filled in, content committed.
 - -AssignToGroup and -Supersede create the assignment and the supersedence relationship.
 - Install on an enrolled device: file appears in %SystemRoot%\System32, detection passes.
+
+## Signed single-file .scr (D9)
+- With the SignPath-signed stub: download a .scr, Properties > Digital Signatures shows the
+  signer and "This digital signature is OK"; the screensaver runs.
+- Same file on a machine with McAfee / Defender: no quarantine (reputation builds over time).
+- Optional: with EnableCertPaddingCheck=1 set, confirm the signature is reported invalid and the
+  sidecar layout still works.

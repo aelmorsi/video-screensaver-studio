@@ -6,7 +6,7 @@
 import type { ScreensaverConfig } from './config';
 import { validateConfig } from './config';
 import {
-  type ByteSink, type Source, type RunOptions, CountingSink, ZipStreamWriter, readSlices, checkCancel,
+  type ByteSink, type Source, type RunOptions, CountingSink, ZipStreamWriter, checkCancel,
 } from './stream';
 
 export interface MediaFile { path: string; src: Source }
@@ -60,29 +60,105 @@ export function parseTrailer(t: Uint8Array): { version: number; offset: number; 
   };
 }
 
-/** stub bytes, then a STORE zip with config.json + media/*, then the trailer. Returns the file size. */
+/** Where the Authenticode certificate table sits in a PE file, if it is signed. */
+export interface SignatureInfo { dirOffset: number; certOffset: number; certSize: number; checksumOffset: number }
+
+/** PE image checksum (ImageHlp CheckSumMappedFile): 16 bit one's complement sum + file length. */
+export class PeChecksumSink implements ByteSink {
+  private sum = 0;
+  private pos = 0;
+  private odd = -1; // pending low byte when a chunk ended on an odd offset
+  private skipAt: number;
+  constructor(skipAt: number) { this.skipAt = skipAt; }
+  async write(b: Uint8Array) {
+    for (let i = 0; i < b.length; i++, this.pos++) {
+      const v = this.pos >= this.skipAt && this.pos < this.skipAt + 4 ? 0 : b[i];
+      if (this.odd < 0) this.odd = v;
+      else { this.sum += this.odd | (v << 8); this.odd = -1; }
+    }
+    if (this.sum > 2 ** 50) this.fold();
+  }
+  private fold() { while (this.sum > 0xffff) this.sum = (this.sum % 0x10000) + Math.floor(this.sum / 0x10000); }
+  value() {
+    if (this.odd >= 0) { this.sum += this.odd; this.odd = -1; }
+    this.fold();
+    return (this.sum + this.pos) >>> 0;
+  }
+}
+
+export function findSignature(pe: Uint8Array): SignatureInfo | null {
+  if (pe.length < 64 || pe[0] !== 0x4d || pe[1] !== 0x5a) return null;
+  const dv = new DataView(pe.buffer, pe.byteOffset, pe.byteLength);
+  const peOff = dv.getUint32(0x3c, true);
+  if (peOff + 24 + 2 > pe.length || dv.getUint32(peOff, true) !== 0x00004550) return null;
+  const magic = dv.getUint16(peOff + 24, true);
+  const dirOffset = peOff + 24 + (magic === 0x20b ? 112 : 96) + 4 * 8; // IMAGE_DIRECTORY_ENTRY_SECURITY
+  if (dirOffset + 8 > pe.length) return null;
+  const certOffset = dv.getUint32(dirOffset, true), certSize = dv.getUint32(dirOffset + 4, true);
+  if (!certOffset || !certSize || certOffset + certSize !== pe.length) return null;
+  if (dv.getUint32(certOffset, true) !== certSize) return null; // one WIN_CERTIFICATE spanning the table
+  return { dirOffset, certOffset, certSize, checksumOffset: peOff + 24 + 64 };
+}
+
+const zeroSource = (size: number): Source => ({ size, slice: (s, e) => ({ arrayBuffer: async () => new ArrayBuffer(Math.max(0, Math.min(e, size) - s)) }) });
+
+async function writePayloadZip(p: PackageInput, sink: ByteSink, opt: RunOptions, tick?: (n: number) => void, dry = false) {
+  // Fixed mtime: the player ignores it, and identical input then gives an identical .scr
+  // (reproducible builds, stable player cache folder, stable hashes in the cross tests).
+  const zip = new ZipStreamWriter(sink, new Date(2020, 0, 1));
+  const cfg = configBytes(p.config);
+  await zip.addFile('config.json', { size: cfg.length, slice: (s, e) => ({ arrayBuffer: async () => cfg.slice(s, e).buffer as ArrayBuffer }) }, false, opt);
+  for (const m of p.media) await zip.addFile(m.path, dry ? zeroSource(m.src.size) : m.src, false, opt, tick);
+  await zip.end();
+}
+
+/**
+ * stub bytes, then a STORE zip with config.json + media/*, then the trailer. Returns the file size.
+ * Signed stub (DECISIONS D9): the zip, alignment padding and trailer are placed inside the
+ * WIN_CERTIFICATE after the PKCS#7 blob, and the certificate table size in the security directory
+ * and in WIN_CERTIFICATE.dwLength grow to cover them. Neither field is part of the Authenticode
+ * hash, so the signature stays valid (unless the machine enforces EnableCertPaddingCheck).
+ */
 export async function writeEmbeddedScr(p: PackageInput, sink: ByteSink, opt: RunOptions = {}): Promise<number> {
   assertPackageInput(p);
   const total = totalBytes(p);
   let done = 0;
   const tick = (n: number) => { done += n; opt.onProgress?.(done, total); };
-  const out = new CountingSink(sink);
-  for await (const part of readSlices(p.stub)) {
-    checkCancel(opt.signal);
-    await out.write(part);
-    tick(part.length);
+  const stub = new Uint8Array(await p.stub.slice(0, p.stub.size).arrayBuffer());
+  const sig = findSignature(stub);
+  let pad = 0;
+  if (sig) {
+    // ZIP STORE length does not depend on the bytes, so a dry run over zero-filled sources of the
+    // same sizes gives the exact length before anything is written.
+    const counter = new CountingSink({ write: async () => {} });
+    await writePayloadZip(p, counter, opt, undefined, true);
+    pad = (8 - ((counter.count + TRAILER_SIZE) % 8)) % 8;
+    const grow = counter.count + pad + TRAILER_SIZE;
+    const dv = new DataView(stub.buffer, stub.byteOffset, stub.byteLength);
+    dv.setUint32(sig.dirOffset + 4, sig.certSize + grow, true);
+    dv.setUint32(sig.certOffset, sig.certSize + grow, true);
   }
-  const payloadOffset = out.count;
-  // Fixed mtime: the player ignores it, and identical input then gives an identical .scr
-  // (reproducible builds, stable player cache folder, stable hashes in the cross tests).
-  const zip = new ZipStreamWriter(out, new Date(2020, 0, 1));
-  const cfg = configBytes(p.config);
-  await zip.addFile('config.json', { size: cfg.length, slice: (s, e) => ({ arrayBuffer: async () => cfg.slice(s, e).buffer as ArrayBuffer }) }, false, opt);
-  for (const m of p.media) await zip.addFile(m.path, m.src, false, opt, tick);
-  await zip.end();
-  const payloadLength = out.count - payloadOffset;
-  await out.write(buildTrailer(payloadOffset, payloadLength));
-  return out.count;
+  // Pass 1 (signed stub only): compute the PE checksum of the final file. The field is outside
+  // the Authenticode hash, and a stale one is a heuristic flag for some antivirus engines.
+  if (sig) {
+    const ck = new PeChecksumSink(sig.checksumOffset);
+    await emit(ck, false);
+    new DataView(stub.buffer, stub.byteOffset, stub.byteLength).setUint32(sig.checksumOffset, ck.value(), true);
+  }
+  return emit(sink, true);
+
+  async function emit(target: ByteSink, progress: boolean) {
+    const out = new CountingSink(target);
+    checkCancel(opt.signal);
+    await out.write(stub);
+    if (progress) tick(stub.length);
+    const payloadOffset = out.count;
+    await writePayloadZip(p, out, opt, progress ? tick : undefined);
+    const payloadLength = out.count - payloadOffset;
+    if (pad) await out.write(new Uint8Array(pad));
+    await out.write(buildTrailer(payloadOffset, payloadLength));
+    return out.count;
+  }
 }
 
 /** ZIP: <Name>.scr (untouched stub) + <Name>.content/config.json + <Name>.content/media/*. */
