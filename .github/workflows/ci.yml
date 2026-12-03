@@ -38,8 +38,12 @@ jobs:
       - name: Self test finds the embedded payload
         shell: pwsh
         run: |
-          $p = Start-Process tests/out/Sample.scr -ArgumentList '/selftest', "$PWD\selftest.json" -PassThru
+          # CreateProcess directly: the .scr shell verb would drop our arguments and add /S.
+          $si = [Diagnostics.ProcessStartInfo]::new("$PWD\tests\out\Sample.scr", "/selftest `"$PWD\selftest.json`"")
+          $si.UseShellExecute = $false
+          $p = [Diagnostics.Process]::Start($si)
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'selftest did not exit in 60 s' }
+          "exit code $($p.ExitCode)"
           $r = Get-Content selftest.json -Raw | ConvertFrom-Json
           $r | ConvertTo-Json -Depth 5
           if ($r.source -ne 'embedded payload') { throw "payload not found: $($r.error)" }
